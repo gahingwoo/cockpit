@@ -188,6 +188,10 @@ async def run(args) -> None:
     os.environ['SHELL'] = me.pw_shell
     os.environ['USER'] = me.pw_name
 
+    if sys.platform == 'darwin':
+        from . import darwin_compat
+        darwin_compat.setup_path()
+
     logger.debug('Starting the router.')
     router = Bridge(args)
     StdioTransport(asyncio.get_running_loop(), router)
