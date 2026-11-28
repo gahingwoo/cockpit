@@ -99,7 +99,8 @@ export class RealmdClient {
 
         this.error = null;
         this.dbus_realmd = cockpit.dbus("org.freedesktop.realmd", { superuser: "try" });
-        this.dbus_realmd.watch(MANAGER);
+        // failures (like no realmd, or no system bus) are reported by onClose()
+        this.dbus_realmd.watch(MANAGER).catch(() => {});
         this.dbus_realmd.addEventListener("close", this.onClose);
 
         this.realms = this.dbus_realmd.proxies(REALM, MANAGER);
