@@ -24,7 +24,7 @@ import {
     AsleepIcon,
     BanIcon, ErrorCircleOIcon, OnRunningIcon, OffIcon,
     ExclamationCircleIcon,
-    OkIcon, UserIcon, ThumbtackIcon,
+    OkIcon, UserIcon, ThumbtackIcon, LockIcon,
 } from "@patternfly/react-icons";
 
 import cockpit from "cockpit";
@@ -480,6 +480,8 @@ export class ServiceDetails extends React.Component {
         const isCustom = this.props.unit.FragmentPath.startsWith("/etc/systemd/system") && !masked;
         const isTimer = (this.unitType === "timer");
         const isQuadlet = this.props.unit.SourcePath?.includes("/containers/systemd/");
+        // systemd refuses to start or stop it on request
+        const refuseManual = this.props.unit.RefuseManualStart && this.props.unit.RefuseManualStop;
 
         let status = [];
 
@@ -562,6 +564,20 @@ export class ServiceDetails extends React.Component {
             );
         }
 
+        if (refuseManual) {
+            status.unshift(
+                <div key="refuse-manual" className="status-readonly">
+                    <Icon>
+                        <LockIcon className="status-icon" />
+                    </Icon>
+                    <span className="status">{ _("Protected") }</span>
+                    <span className="side-note font-xs">
+                        { this.props.unit.RefuseManualReason || _("Cannot be started or stopped manually") }
+                    </span>
+                </div>
+            );
+        }
+
         if (!showAction && this.props.owner !== 'user') {
             status.unshift(
                 <div key="readonly" className="status-readonly">
@@ -606,7 +622,9 @@ export class ServiceDetails extends React.Component {
             ];
         }
 
-        const tooltipMessage = enabled ? _("Stop and disable") : _("Start and enable");
+        let tooltipMessage = enabled ? _("Stop and disable") : _("Start and enable");
+        if (refuseManual)
+            tooltipMessage = this.props.unit.RefuseManualReason || _("Cannot be started or stopped manually");
         const hasLoadError = this.props.unit.LoadState !== "loaded" && this.props.unit.LoadState !== "masked";
 
         if (hasLoadError) {
@@ -706,7 +724,7 @@ export class ServiceDetails extends React.Component {
                                     <Tooltip id="switch-unit-state" content={tooltipMessage} position={TooltipPosition.right}>
                                         <Switch isChecked={enabled}
                                                 aria-label={tooltipMessage}
-                                                isDisabled={this.state.waitsAction || this.state.waitsFileAction}
+                                                isDisabled={this.state.waitsAction || this.state.waitsFileAction || refuseManual}
                                                 onChange={this.onOnOffSwitch} />
                                     </Tooltip>
                                 }
@@ -714,7 +732,7 @@ export class ServiceDetails extends React.Component {
                                                 actionCallback={this.unitAction} fileActionCallback={this.unitFileAction}
                                                 editActionCallback={isCustom && isTimer && this.state.cockpitManaged ? this.editTimerAction : null}
                                                 deleteActionCallback={isCustom && isTimer ? this.deleteAction : null}
-                                                disabled={this.state.waitsAction || this.state.waitsFileAction}
+                                                disabled={this.state.waitsAction || this.state.waitsFileAction || refuseManual}
                                                 isPinned={this.state.isPinned} pinUnitCallback={this.pinUnit} />
                             </>
                         }

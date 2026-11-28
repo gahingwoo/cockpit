@@ -35,6 +35,7 @@ import s_bus from "./busnames.js";
 import "./services.scss";
 import { systemd1_client } from "systemd1.js";
 import { timedate1_client } from "timedate1.js";
+import { is_macos } from "machine-info.js";
 
 const _ = cockpit.gettext;
 
@@ -877,6 +878,9 @@ const ServicesPage = () => {
     const [tabErrors, setTabErrors] = useState({});
     const [loggedUser, setLoggedUser] = useState();
     const [isLoading, setIsLoading] = useState(false);
+    // launchd has no targets
+    const [hiddenTabs, setHiddenTabs] = useState(/** @type {"target"[]} */ ([]));
+    useEffect(() => { is_macos().then(macos => setHiddenTabs(macos ? ["target"] : [])) }, []);
 
     useEffect(() => {
         cockpit.user()
@@ -908,6 +912,7 @@ const ServicesPage = () => {
                     <Flex>
                         <ServiceTabs activeTab={activeTab}
                                       tabErrors={tabErrors}
+                                      hiddenTabs={hiddenTabs}
                                       onChange={activeTab => {
                                           cockpit.location.go(cockpit.location.path, { ...cockpit.location.options, type: activeTab });
                                       }} />

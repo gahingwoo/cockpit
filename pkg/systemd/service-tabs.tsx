@@ -31,11 +31,13 @@ const service_tabs_keys = [...service_tabs.keys()];
 export function ServiceTabs({
     onChange,
     activeTab,
-    tabErrors
+    tabErrors,
+    hiddenTabs = [],
 }: {
     onChange: (tab: TabKey) => void;
     activeTab: TabKey;
     tabErrors: Record<TabKey, boolean>;
+    hiddenTabs?: TabKey[];
 }) {
     const [activeItem, setActiveItem] = useState(activeTab);
 
@@ -46,7 +48,7 @@ export function ServiceTabs({
                  setActiveItem(selectedTabKey); onChange(selectedTabKey);
              }}>
             <NavList>
-                {service_tabs_keys.map(key => {
+                {service_tabs_keys.filter(key => !hiddenTabs.includes(key)).map(key => {
                     return (
                         <NavItem itemId={key}
                                  key={key}
