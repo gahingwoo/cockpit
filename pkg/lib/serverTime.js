@@ -25,6 +25,8 @@ import * as python from "python.js";
 import get_timesync_backend_py from "./get-timesync-backend.py";
 
 import { superuser } from "superuser.js";
+import { is_macos } from "machine-info.js";
+import { timedate1_client, list_timezones } from "timedate1.js";
 
 import "serverTime.scss";
 
@@ -43,27 +45,46 @@ export function ServerTime() {
 
     let client = null;
     let timedate = null;
+    /** @type {Promise<void>} */
+    let connecting = Promise.resolve();
 
     function connect() {
         if (client) {
             timedate.removeEventListener("changed", emit_changed);
             client.close();
+            client = timedate = null;
         }
-        client = cockpit.dbus('org.freedesktop.timedate1', { superuser: "try" });
-        timedate = client.proxy();
-        timedate.addEventListener("changed", emit_changed);
-        client.subscribe({
-            interface: "org.freedesktop.DBus.Properties",
-            member: "PropertiesChanged"
-        }, ntp_updated);
+        connecting = timedate1_client({ superuser: "try" }).then(c => {
+            client = c;
+            timedate = client.proxy();
+            timedate.addEventListener("changed", emit_changed);
+            client.subscribe({
+                interface: "org.freedesktop.DBus.Properties",
+                member: "PropertiesChanged"
+            }, ntp_updated);
+        });
+        return connecting;
     }
 
-    const timedate1_service = service.proxy("dbus-org.freedesktop.timedate1.service");
-    const timesyncd_service = service.proxy("systemd-timesyncd.service");
-    const chronyd_service = service.proxy("chronyd.service");
+    // which units provide time synchronization (not on macOS, which has no systemd)
+    /** @type {any} */
+    let timedate1_service = null;
+    /** @type {any} */
+    let timesyncd_service = null;
+    /** @type {any} */
+    let chronyd_service = null;
+    let macos = false;
+    const units_ready = is_macos().then(mac => {
+        macos = mac;
+        if (mac)
+            return;
+        timedate1_service = service.proxy("dbus-org.freedesktop.timedate1.service");
+        timesyncd_service = service.proxy("systemd-timesyncd.service");
+        chronyd_service = service.proxy("chronyd.service");
 
-    timesyncd_service.addEventListener("changed", emit_changed);
-    chronyd_service.addEventListener("changed", emit_changed);
+        timesyncd_service.addEventListener("changed", emit_changed);
+        chronyd_service.addEventListener("changed", emit_changed);
+    });
 
     /*
      * The time we return from here as its UTC time set to the
@@ -114,25 +135,28 @@ export function ServerTime() {
     /* There is no way to make sense of this date without a round trip to the
      * server, as the timezone is really server specific. */
     self.change_time = (datestr, timestr) => cockpit.spawn(["date", "--date=" + datestr + " " + timestr, "+%s"])
-            .then(data => {
+            .then(async data => {
                 const seconds = parseInt(data.trim(), 10);
+                await connecting;
                 return timedate.call('SetTime', [seconds * 1000 * 1000, false, true])
                         .then(self.update);
             });
 
-    self.bump_time = function (millis) {
+    self.bump_time = async function (millis) {
+        await connecting;
         return timedate.call('SetTime', [millis, true, true]);
     };
 
     self.get_time_zone = function () {
-        return timedate.Timezone;
+        return timedate?.Timezone;
     };
 
-    self.set_time_zone = function (tz) {
+    self.set_time_zone = async function (tz) {
+        await connecting;
         return timedate.call('SetTimezone', [tz, true]);
     };
 
-    self.poll_ntp_synchronized = () => client.call(
+    self.poll_ntp_synchronized = () => connecting.then(() => client.call(
         timedate.path, "org.freedesktop.DBus.Properties", "Get", ["org.freedesktop.timedate1", "NTPSynchronized"])
             .then(result => {
                 const ifaces = { "org.freedesktop.timedate1": { NTPSynchronized: result[0].v } };
@@ -144,7 +168,7 @@ export function ServerTime() {
                 if (error.name !== "org.freedesktop.DBus.Error.UnknownProperty" &&
                         error.problem !== "not-found")
                     console.log("can't get NTPSynchronized property", error);
-            });
+            }));
 
     let ntp_waiting_value = null;
     let ntp_waiting_resolve = null;
@@ -163,8 +187,8 @@ export function ServerTime() {
             ntp_waiting_resolve = resolve;
         });
         ntp_waiting_value = val;
-        client.call(timedate.path,
-                    "org.freedesktop.DBus.Properties", "Get", ["org.freedesktop.timedate1", "NTP"])
+        connecting.then(() => client.call(timedate.path,
+                                          "org.freedesktop.DBus.Properties", "Get", ["org.freedesktop.timedate1", "NTP"])
                 .then(result => {
                 // Check if don't want to enable enabled or disable disabled
                     if (result[0].v === val) {
@@ -178,16 +202,16 @@ export function ServerTime() {
                                 ntp_waiting_resolve = null;
                                 console.error("Failed to call SetNTP:", e.message); // not-covered: OS error
                             });
-                });
+                }));
         return promise;
     };
 
     self.get_ntp_active = function () {
-        return timedate.NTP;
+        return timedate?.NTP;
     };
 
     self.get_ntp_supported = function () {
-        return timedate.CanNTP;
+        return timedate?.CanNTP;
     };
 
     self.get_ntp_status = function () {
@@ -200,15 +224,29 @@ export function ServerTime() {
             sub_status: null
         };
 
+        if (!timedate)
+            return status;
+
+        if (macos) {
+            // timed does the synchronization, and doesn't tell us much
+            status.initialized = timedate.valid;
+            status.active = timedate.NTP;
+            status.synch = timedate.NTPSynchronized;
+            return status;
+        }
+
         // flag for tests that timedated/timesyncd proxies got initialized
         if (timedate.CanNTP !== undefined &&
-            timedate1_service.unit && timedate1_service.unit.Id &&
-            timesyncd_service.exists !== null &&
-            chronyd_service.exists !== null)
+            timedate1_service?.unit && timedate1_service.unit.Id &&
+            timesyncd_service?.exists !== null &&
+            chronyd_service?.exists !== null)
             status.initialized = true;
 
         status.active = timedate.NTP;
         status.synch = timedate.NTPSynchronized;
+
+        if (!timesyncd_service || !chronyd_service)
+            return status;
 
         const timesyncd_server_regex = /.*time server (.*)\./i;
 
@@ -231,7 +269,10 @@ export function ServerTime() {
         return status;
     };
 
-    function get_timesync_backend() {
+    async function get_timesync_backend() {
+        await units_ready;
+        if (macos)
+            return "macos";
         return python.spawn(get_timesync_backend_py, [], { superuser: "try", err: "message" })
                 .then(data => {
                     const unit = data.trim();
@@ -370,9 +411,39 @@ export function ServerTime() {
         }
     }
 
+    // macOS has a single time server, which is time.apple.com by default
+    const MACOS_DEFAULT_SERVER = "time.apple.com";
+
+    /** @returns {Promise<any>} */
+    async function get_custom_ntp_macos() {
+        /** @type {{ backend: string, enabled: boolean, servers: string[] }} */
+        const result = { backend: "macos", enabled: false, servers: [] };
+        try {
+            const out = await cockpit.spawn(["systemsetup", "-getnetworktimeserver"],
+                                            { superuser: "try", err: "ignore" });
+            const match = out.match(/Network Time Server: (\S+)/);
+            if (match && match[1] !== MACOS_DEFAULT_SERVER) {
+                result.enabled = true;
+                result.servers = [match[1]];
+            }
+        } catch (ex) {
+            console.warn("Failed to read the network time server:", ex);
+        }
+        return result;
+    }
+
+    /** @param {{ enabled: boolean, servers: string[] }} config */
+    function set_custom_ntp_macos(config) {
+        const server = (config.enabled && config.servers.find(s => s.trim())) || MACOS_DEFAULT_SERVER;
+        return cockpit.spawn(["systemsetup", "-setnetworktimeserver", server.trim()],
+                             { superuser: "require", err: "message" });
+    }
+
     self.get_custom_ntp = function () {
         return get_timesync_backend().then(backend => {
-            if (backend === "timesyncd") {
+            if (backend === "macos") {
+                return get_custom_ntp_macos();
+            } else if (backend === "timesyncd") {
                 return get_custom_ntp_timesyncd();
             } else if (backend === "chronyd") {
                 return get_custom_ntp_chronyd();
@@ -383,7 +454,9 @@ export function ServerTime() {
     };
 
     self.set_custom_ntp = function (config) {
-        if (config.backend === "timesyncd") {
+        if (config.backend === "macos") {
+            return set_custom_ntp_macos(config);
+        } else if (config.backend === "timesyncd") {
             return set_custom_ntp_timesyncd(config);
         } else if (config.backend === "chronyd") {
             return set_custom_ntp_chronyd(config);
@@ -392,10 +465,7 @@ export function ServerTime() {
         }
     };
 
-    self.get_timezones = function() {
-        return cockpit.spawn(["/usr/bin/timedatectl", "list-timezones"])
-                .then(content => content.split('\n').filter(tz => tz !== ""));
-    };
+    self.get_timezones = list_timezones;
 
     /* NTPSynchronized needs to be polled so we just do that
      * always.
@@ -408,7 +478,8 @@ export function ServerTime() {
     self.close = function close() {
         window.clearInterval(updateInterval);
         window.clearInterval(ntp_poll_interval);
-        client.close();
+        if (client)
+            client.close();
     };
 
     connect();
