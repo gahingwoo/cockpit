@@ -8,6 +8,7 @@
  * reading them doesn't need admin access. */
 
 import React, { useEffect, useState } from 'react';
+import { Button } from "@patternfly/react-core/dist/esm/components/Button/index.js";
 import { Flex, FlexItem } from "@patternfly/react-core/dist/esm/layouts/Flex/index.js";
 import { CheckCircleIcon, ExclamationTriangleIcon } from '@patternfly/react-icons';
 
@@ -43,7 +44,9 @@ async function get_security_status(): Promise<SecurityStatus> {
     return { sip, filevault, firewall };
 }
 
-const StatusItem = ({ id, on, on_text, off_text } : { id: string, on: Status, on_text: string, off_text: string }) => {
+const StatusItem = ({ id, on, on_text, off_text, page } : {
+    id: string, on: Status, on_text: string, off_text: string, page?: string,
+}) => {
     if (on === null)
         return null;
 
@@ -55,7 +58,14 @@ const StatusItem = ({ id, on, on_text, off_text } : { id: string, on: Status, on
                         ? <CheckCircleIcon className="ct-check-circle" />
                         : <ExclamationTriangleIcon className="ct-exclamation-triangle" />}
                 </FlexItem>
-                <FlexItem>{on ? on_text : off_text}</FlexItem>
+                <FlexItem>
+                    {page
+                        ? <Button isInline variant="link" component="a"
+                                  onClick={ev => { ev.preventDefault(); cockpit.jump(page) }}>
+                            {on ? on_text : off_text}
+                        </Button>
+                        : (on ? on_text : off_text)}
+                </FlexItem>
             </Flex>
         </li>
     );
@@ -81,7 +91,7 @@ export const MacSecurityStatus = () => {
             <StatusItem id="system-health-filevault" on={status.filevault}
                         on_text={_("FileVault disk encryption is on")}
                         off_text={_("FileVault disk encryption is off")} />
-            <StatusItem id="system-health-firewall" on={status.firewall}
+            <StatusItem id="system-health-firewall" on={status.firewall} page="/network/firewall"
                         on_text={_("Firewall is on")}
                         off_text={_("Firewall is off")} />
         </>
