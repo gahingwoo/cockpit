@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from cockpit.jsonutil import JsonValue
+from cockpit.jsonutil import JsonValue, get_dict
 from cockpit.packages import Packages, PackagesLoader, parse_accept_language
 
 
@@ -171,6 +171,32 @@ def test_conditions(pkgdir: Path) -> None:
 
     # PackagesLoader.get_condition_files()
     assert set(PackagesLoader.get_condition_files()) == {'/usr', '/bin/sh', '/nonexisting', '/obscure'}
+
+
+def test_entry_conditions(pkgdir: Path) -> None:
+    make_package(pkgdir, 'pages', menu={
+        'always': {'label': 'Always'},
+        'yes': {'label': 'Yes', 'conditions': [{'path-exists': '/usr'}]},
+        'no': {'label': 'No', 'conditions': [{'path-exists': '/nonexisting'}]},
+        'any': {'label': 'Any', 'conditions': [{'any': [{'path-exists': '/nonexisting'},
+                                                        {'path-not-exists': '/obscure'}]}]},
+    }, tools={
+        'tool': {'label': 'Tool', 'conditions': [{'path-not-exists': '/usr'}]},
+    }, preload=['always', 'no', 'tool'])
+
+    packages = Packages()
+    manifest = packages.packages['pages'].manifest
+    assert set(get_dict(manifest, 'menu')) == {'always', 'yes', 'any'}
+    # hidden pages must not be loaded in the background either
+    assert manifest['preload'] == ['always']
+    assert get_dict(manifest, 'tools') == {}
+    assert set(manifest.get_condition_files()) == {'/usr', '/nonexisting', '/obscure'}
+    assert set(json.loads(packages.manifests)['pages']['menu']) == {'always', 'yes', 'any'}
+
+    # the package itself is still hidden by its own conditions
+    make_package(pkgdir, 'hidden', conditions=[{'path-exists': '/nonexisting'}],
+                 menu={'page': {'label': 'Page'}})
+    assert 'hidden' not in Packages().packages
 
 
 def test_conditions_errors(pkgdir: Path) -> None:

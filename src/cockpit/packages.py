@@ -254,6 +254,15 @@ class Manifest(dict, JsonObject):  # type: ignore[type-arg]
         self.csp = get_str(self, 'content-security-policy', '')
         self.conditions = get_objv(self, 'conditions', self.parse_condition)
 
+        # menu and tools entries can also have conditions, to hide individual
+        # pages of a package which don't apply to a system (like ones which
+        # need systemd on a non-systemd OS)
+        self.entry_conditions: Dict[Tuple[str, str], Sequence[Condition]] = {}
+        for section in ('menu', 'tools'):
+            for key, entry in get_dict(self, section, {}).items():
+                if isinstance(entry, dict) and 'conditions' in entry:
+                    self.entry_conditions[section, key] = get_objv(entry, 'conditions', self.parse_condition)
+
         # Skip version check when running out of the git checkout (COCKPIT_VERSION is None)
         if self.COCKPIT_VERSION is not None:
             requires = get_dict(self, 'requires', {})
@@ -284,6 +293,22 @@ class Manifest(dict, JsonObject):  # type: ignore[type-arg]
     def get_condition_files(self) -> Iterable[str]:
         for condition in self.conditions:
             yield from condition.get_condition_files()
+        for conditions in self.entry_conditions.values():
+            for condition in conditions:
+                yield from condition.get_condition_files()
+
+    def drop_unmet_entries(self, path_exists: Callable[[str], bool]) -> None:
+        for (section, key), conditions in self.entry_conditions.items():
+            for condition in conditions:
+                if not condition.check(path_exists):
+                    logger.debug('  hiding %s/%s of %s as its %s condition is not met',
+                                 section, key, self.path, condition)
+                    entries = get_dict(self, section)
+                    self[section] = {k: v for k, v in entries.items() if k != key}
+                    # the shell would still load a preloaded page in the background
+                    if key in get_strv(self, 'preload', ()):
+                        self['preload'] = [k for k in get_strv(self, 'preload') if k != key]
+                    break
 
 
 class Package:
@@ -502,6 +527,7 @@ class PackagesLoader:
             for candidate in sorted(candidates, key=lambda manifest: manifest.priority, reverse=True):
                 try:
                     if self.check_conditions(candidate):
+                        candidate.drop_unmet_entries(self.path_exists)
                         logger.debug('  creating package %s -> %s', name, candidate.path)
                         yield name, Package(candidate)
                         break

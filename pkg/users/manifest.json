@@ -1,4 +1,6 @@
 {
+    "conditions": [{"any": [{"path-exists": "/usr/sbin/useradd"}, {"path-exists": "/sbin/useradd"}]}],
+
     "menu": {
         "index": {
             "label": "Accounts",

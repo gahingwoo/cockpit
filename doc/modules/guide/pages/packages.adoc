@@ -170,6 +170,12 @@ path::
 docs::
   List of documentation URLs for the given page. Each item is an object
   containing `+label+` and `+url+`.
+conditions::
+  An optional list of conditions, in the same format as the
+  `+conditions+` of the package. The menu item or tool is only shown if
+  _all_ of them are met. This hides individual pages of a package which
+  don't apply to a system, such as pages which need systemd on an
+  operating system without it.
 keywords::
   Keywords that describe the page and which are used for searching.
   These keywords should be lowercase. Keywords is a list containing

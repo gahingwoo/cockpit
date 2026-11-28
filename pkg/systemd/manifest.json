@@ -32,6 +32,7 @@
         "services": {
             "label": "Services",
             "order": 100,
+            "conditions": [{"any": [{"path-exists": "/usr/bin/systemctl"}, {"path-exists": "/bin/systemctl"}]}],
             "docs": [
                 {
                     "label": "Managing services",
@@ -51,6 +52,7 @@
         "logs": {
             "label": "Logs",
             "order": 20,
+            "conditions": [{"any": [{"path-exists": "/usr/bin/journalctl"}, {"path-exists": "/bin/journalctl"}]}],
             "docs": [
                 {
                     "label": "Reviewing logs",

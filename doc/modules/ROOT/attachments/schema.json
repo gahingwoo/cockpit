@@ -181,6 +181,10 @@
             "docs": {
               "$ref": "#/$defs/docs"
             },
+            "conditions": {
+              "description": "An optional list of conditions, like the ones of the package. The menu item or tool is only shown if all of them are met.",
+              "$ref": "#/$defs/condition-types"
+            },
             "keywords": {
               "description": "Keywords that describe the page and which are used for searching. These keywords should be lowercase. Page label is prepended as first keyword in the first keyword item.",
               "type": "array",
