@@ -131,6 +131,7 @@ export interface RunningUpdate {
 export enum PackageManagerName {
     DNF5DAEMON = "dnf5daemon",
     PACKAGEKIT = "packagekit",
+    MACOS = "macos",
 }
 
 export interface PackageManager {

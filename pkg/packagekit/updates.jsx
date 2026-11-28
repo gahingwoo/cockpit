@@ -1628,7 +1628,8 @@ class OsUpdates extends React.Component {
         case "updateSuccess": {
             if (this.state.rebootAfterSuccess) {
                 this.setState({ state: "restart" });
-                cockpit.spawn(["shutdown", "--reboot", "now"], { superuser: "require" });
+                // -r also works with macOS shutdown(8)
+                cockpit.spawn(["shutdown", "-r", "now"], { superuser: "require" });
                 return null;
             }
 

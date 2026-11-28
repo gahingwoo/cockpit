@@ -2,7 +2,7 @@
     "name": "updates",
     "priority": 0,
     "conditions": [
-        {"any": [{"path-exists": "/lib/systemd/system/packagekit.service"}, {"path-exists": "/lib/systemd/system/dnf5daemon-server.service"}]},
+        {"any": [{"path-exists": "/lib/systemd/system/packagekit.service"}, {"path-exists": "/lib/systemd/system/dnf5daemon-server.service"}, {"path-exists": "/usr/sbin/softwareupdate"}]},
         {"path-not-exists": "/sysroot/ostree"}
     ],
 

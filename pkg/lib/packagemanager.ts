@@ -8,6 +8,7 @@ import cockpit from 'cockpit';
 import { PackageManager, PackageManagerName, InstallProgressType, UnsupportedError, NotFoundError } from './_internal/packagemanager-abstract';
 import { Dnf5DaemonManager } from './_internal/dnf5daemon';
 import { PackageKitManager } from './_internal/packagekit';
+import { MacOSManager } from './_internal/macos';
 import { read_os_release } from 'os-release';
 
 let package_manager: PackageManager | null = null;
@@ -21,7 +22,7 @@ function debug(...args: unknown[]) {
  * Only enable dnf5daemon on RHEL > 10 and ELN. Fedora can be enabled once it
  * there has been a Fedora proposal to switch to dnf5daemon instead of PackageKit.
  */
-export async function is_dnf5daemon_os() {
+async function os_release_id() {
     try {
         await cockpit.init();
     } catch (exp) {
@@ -32,7 +33,11 @@ export async function is_dnf5daemon_os() {
         }
     }
 
-    const os_id = cockpit.info.os_release?.ID;
+    return cockpit.info.os_release?.ID;
+}
+
+export async function is_dnf5daemon_os() {
+    const os_id = await os_release_id();
     const os_version = Number.parseInt(cockpit.info.os_release?.VERSION || "");
     return (os_id === "rhel" && os_version >= 11) || os_id === "eln";
 }
@@ -82,6 +87,12 @@ async function detect_packagekit() {
 export async function getPackageManager(force_packagekit: boolean = false): Promise<PackageManager> {
     if (package_manager !== null)
         return Promise.resolve(package_manager);
+
+    if (await os_release_id() === "macos") {
+        debug("constructing macos");
+        package_manager = new MacOSManager();
+        return package_manager;
+    }
 
     const [unsupported, has_dnf5daemon, has_packagekit] = await Promise.all([is_immutable_os(), detect_dnf5daemon(), detect_packagekit()]);
 
