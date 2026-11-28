@@ -69,6 +69,11 @@ class Bridge(Router, PackagesListener):
         self.internal_bus.export('/config', config)
         self.internal_bus.export('/environment', Environment())
 
+        if sys.platform == 'darwin':
+            # macOS has no UDisks2: the storage page talks to this instead
+            from . import udisks_macos
+            self.internal_bus.exportees += udisks_macos.export(self.internal_bus.server.add_object)
+
         self.peers_rule = PeersRoutingRule(self)
 
         if args.beipack:
