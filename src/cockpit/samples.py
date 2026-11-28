@@ -7,6 +7,7 @@ import errno
 import logging
 import os
 import re
+import sys
 from typing import Any, Callable, DefaultDict, Iterable, List, NamedTuple, Optional, Tuple
 
 from cockpit._vendor.systemd_ctypes import Handle
@@ -420,6 +421,99 @@ class BlockSampler(Sampler):
 
                 samples['block.device.read'][dev_name] = int(sectors_read) * 512
                 samples['block.device.written'][dev_name] = int(sectors_written) * 512
+
+
+if sys.platform == 'darwin':
+    # Same metrics, from Mach, sysctl and IOKit instead of /proc
+    from . import darwin_stats
+
+    class DarwinCPUSampler(CPUSampler):
+        def sample(self, samples: Samples) -> None:
+            total_user = total_system = total_nice = 0
+            for core, ticks in enumerate(darwin_stats.cpu_load()):
+                user, system, _idle, nice = ticks
+                samples['cpu.core.nice'][str(core)] = nice * darwin_stats.MS_PER_TICK
+                samples['cpu.core.user'][str(core)] = user * darwin_stats.MS_PER_TICK
+                samples['cpu.core.system'][str(core)] = system * darwin_stats.MS_PER_TICK
+                samples['cpu.core.iowait'][str(core)] = 0  # not accounted by XNU
+                total_user += user
+                total_system += system
+                total_nice += nice
+
+            samples['cpu.basic.nice'] = total_nice * darwin_stats.MS_PER_TICK
+            samples['cpu.basic.user'] = total_user * darwin_stats.MS_PER_TICK
+            samples['cpu.basic.system'] = total_system * darwin_stats.MS_PER_TICK
+            samples['cpu.basic.iowait'] = 0
+
+    class DarwinMemorySampler(MemorySampler):
+        def sample(self, samples: Samples) -> None:
+            vm = darwin_stats.vm_stats()
+            swap = darwin_stats.sysctl_by_name('vm.swapusage', darwin_stats.xsw_usage)
+            assert isinstance(swap, darwin_stats.xsw_usage)
+
+            # These follow Activity Monitor: "used" is app memory (anonymous,
+            # minus purgeable), wired and compressed; "cached" is file-backed and
+            # purgeable memory, which the kernel reclaims as needed.
+            samples['memory.free'] = (vm.free_count - vm.speculative_count) * darwin_stats.PAGE_SIZE
+            samples['memory.used'] = (vm.internal_page_count - vm.purgeable_count +
+                                      vm.wire_count + vm.compressor_page_count) * darwin_stats.PAGE_SIZE
+            samples['memory.cached'] = (vm.external_page_count + vm.purgeable_count) * darwin_stats.PAGE_SIZE
+            samples['memory.swap-used'] = swap.xsu_used
+
+    class DarwinDiskSampler(DiskSampler):
+        def sample(self, samples: Samples) -> None:
+            all_read = all_written = 0
+            for name, (read, written) in darwin_stats.disk_stats().items():
+                samples['disk.dev.read'][name] = read
+                samples['disk.dev.written'][name] = written
+                all_read += read
+                all_written += written
+            samples['disk.all.read'] = all_read
+            samples['disk.all.written'] = all_written
+
+    class DarwinBlockSampler(BlockSampler):
+        def sample(self, samples: Samples) -> None:
+            for name, (read, written) in darwin_stats.disk_stats().items():
+                samples['block.device.read'][name] = read
+                samples['block.device.written'][name] = written
+
+    class DarwinNetworkSampler(NetworkSampler):
+        def sample(self, samples: Samples) -> None:
+            for iface, (rx, tx) in darwin_stats.interface_stats().items():
+                samples['network.interface.rx'][iface] = rx
+                samples['network.interface.tx'][iface] = tx
+
+    class DarwinMountSampler(MountSampler):
+        def sample(self, samples: Samples) -> None:
+            for fs in darwin_stats.mounts():
+                # Only look at real devices, and skip the APFS system volumes
+                # (Preboot, VM, Update, ...) which Finder also hides
+                if not fs.f_mntfromname.startswith(b'/dev/') or fs.f_flags & darwin_stats.MNT_DONTBROWSE:
+                    continue
+                mountpoint = os.fsdecode(fs.f_mntonname)
+                total = fs.f_bsize * fs.f_blocks
+                samples['mount.total'][mountpoint] = total
+                samples['mount.used'][mountpoint] = total - fs.f_bsize * fs.f_bfree
+
+    class DarwinCGroupDiskIO(CGroupDiskIO):
+        def sample(self, samples: Samples) -> None:
+            # no cgroups: report the metrics, without instances
+            for desc in self.descriptions:
+                samples[desc.name]
+
+    class DarwinCGroupSampler(CGroupSampler):
+        def sample(self, samples: Samples) -> None:
+            for desc in self.descriptions:
+                samples[desc.name]
+
+    CPUSampler = DarwinCPUSampler  # type: ignore[misc]
+    MemorySampler = DarwinMemorySampler  # type: ignore[misc]
+    DiskSampler = DarwinDiskSampler  # type: ignore[misc]
+    BlockSampler = DarwinBlockSampler  # type: ignore[misc]
+    NetworkSampler = DarwinNetworkSampler  # type: ignore[misc]
+    MountSampler = DarwinMountSampler  # type: ignore[misc]
+    CGroupDiskIO = DarwinCGroupDiskIO  # type: ignore[misc]
+    CGroupSampler = DarwinCGroupSampler  # type: ignore[misc]
 
 
 SAMPLERS = [
