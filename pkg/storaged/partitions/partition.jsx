@@ -111,6 +111,11 @@ const gpt_type_names = {
     "0657fd6d-a4ab-43c4-84e5-0933c84b4f4f": _("Linux swap space"),
     "0fc63daf-8483-4772-8e79-3d69d8477de4": _("Linux filesystem data"),
     "e6d6d379-f507-44c2-a23c-238f2a3df928": _("Logical Volume Manager partition"),
+    "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7": _("Microsoft basic data"),
+    "7c3457ef-0000-11aa-aa11-00306543ecac": _("Apple APFS container"),
+    "69646961-6700-11aa-aa11-00306543ecac": _("Apple APFS boot system container"),
+    "52637672-7900-11aa-aa11-00306543ecac": _("Apple APFS recovery container"),
+    "48465300-0000-11aa-aa11-00306543ecac": _("Apple HFS+"),
 };
 
 const mbr_type_names = {
@@ -118,6 +123,9 @@ const mbr_type_names = {
     82: _("Linux swap space"),
     83: _("Linux filesystem data"),
     "8e": _("Logical Volume Manager partition"),
+    "07": _("NTFS or exFAT"),
+    "0b": _("FAT32"),
+    "0c": _("FAT32"),
 };
 
 const PartitionCard = ({ card, block, unused_space_warning, resize_info }) => {
