@@ -21,16 +21,18 @@ must not import anything from cockpit.
 """
 
 import argparse
+import collections
 import datetime
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
 import time
 
-LOG = '/usr/bin/log'
+LOG = os.environ.get('COCKPIT_JOURNALCTL_LOG', '/usr/bin/log')  # changed by tests
 
 PRIORITIES = {'emerg': 0, 'alert': 1, 'crit': 2, 'err': 3, 'warning': 4, 'notice': 5, 'info': 6, 'debug': 7}
 
@@ -42,8 +44,17 @@ PROCESS_FIELDS = {
     'SYSLOG_IDENTIFIER', '_COMM', '_SYSTEMD_UNIT', 'UNIT', 'COREDUMP_UNIT', 'USER_UNIT', '_SYSTEMD_USER_UNIT',
 }
 
+# Reading the unified log is expensive for the whole system: log(1) works
+# hard, and so does anything that inspects the files it opens, like
+# antivirus software.  So keep each read small and the total bounded, even
+# when a filter matches little and the reader never stops us.
 FIRST_WINDOW = 60  # seconds
-LONGEST_LOOKBACK = 31 * 86400  # how far back to go without a lower bound
+MAX_WINDOW = 300  # seconds
+LONGEST_LOOKBACK = 6 * 3600  # how far back to go at most
+MAX_WINDOW_ENTRIES = 20000  # what we keep from one window
+
+# log(1) processes that we started, so that we can stop them when we stop
+children = set()
 
 
 # journalctl and log(1) both take and show local time
@@ -219,17 +230,30 @@ def read_window(start, end, predicate, levels, hostname):
     last = int(end) + 1  # log(1) excludes the --end second itself
     argv = [LOG, 'show', '--style', 'ndjson', '--predicate', predicate,
             '--start', log_time(first), '--end', log_time(last), *level_options(levels)]
-    result = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            universal_newlines=True, check=False)
-    entries = []
-    for line in result.stdout.splitlines():
+    # keep the newest entries of a busy window: we read backwards, mostly
+    entries = collections.deque(maxlen=MAX_WINDOW_ENTRIES)
+    for line in run_log(argv):
         try:
             entry = convert(json.loads(line), hostname)
         except (ValueError, KeyError):
             continue
         if entry is not None and first * 1000000 <= int(entry['__REALTIME_TIMESTAMP']) < last * 1000000:
             entries.append(entry)
-    return entries
+    return list(entries)
+
+
+def run_log(argv):
+    """The lines that log(1) prints, read as they come"""
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
+    children.add(proc)
+    try:
+        assert proc.stdout is not None
+        yield from proc.stdout
+    finally:
+        children.discard(proc)
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
 
 
 class Printer:
@@ -282,7 +306,7 @@ def sort_window(entries):
 def backwards(lower, upper, predicate, levels, hostname, printer, bound=None):
     """Print entries from UPPER down to LOWER (seconds; LOWER can be None),
     newest first.  BOUND is the key of the newest entry to print, if any."""
-    floor = lower if lower is not None else upper - LONGEST_LOOKBACK
+    floor = max(lower if lower is not None else 0, upper - LONGEST_LOOKBACK)
     window = FIRST_WINDOW
     end = upper
     last = bound  # the key of the last entry printed; newer ones are skipped
@@ -299,7 +323,7 @@ def backwards(lower, upper, predicate, levels, hostname, printer, bound=None):
             if printer.done():
                 return
         end = start
-        window *= 4
+        window = min(window * 2, MAX_WINDOW)
 
 
 def forwards(start, upper, predicate, levels, hostname, printer, after=None, *, inclusive=False):
@@ -321,7 +345,7 @@ def forwards(start, upper, predicate, levels, hostname, printer, after=None, *, 
             if printer.done():
                 return
         start = int(end) + 1
-        window *= 4
+        window = min(window * 4, MAX_WINDOW)
 
 
 def collect_backwards(lower, upper, predicate, levels, hostname, count):
@@ -344,17 +368,14 @@ def stream(after, predicate, levels, hostname, printer):
         argv += ['--level', 'debug']
     elif high >= 6:
         argv += ['--level', 'info']
-    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          universal_newlines=True) as proc:
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            try:
-                entry = convert(json.loads(line), hostname)
-            except (ValueError, KeyError):
-                continue  # including the "Filtering the log data..." banner
-            if entry is None or (after is not None and before(after, key(entry)) is False):
-                continue
-            printer.print(entry)
+    for line in run_log(argv):
+        try:
+            entry = convert(json.loads(line), hostname)
+        except (ValueError, KeyError):
+            continue  # including the "Filtering the log data..." banner
+        if entry is None or (after is not None and before(after, key(entry)) is False):
+            continue
+        printer.print(entry)
 
 
 def boot_time():
@@ -465,17 +486,30 @@ def run(argv, now=None):
         return 0
 
     # everything between --since and --until, oldest first
-    forwards(lower if lower is not None else upper - LONGEST_LOOKBACK, upper, predicate, levels, hostname, printer)
+    forwards(max(lower if lower is not None else 0, upper - LONGEST_LOOKBACK), upper, predicate, levels, hostname,
+             printer)
     return 0
 
 
+def stop(signum, frame):
+    raise SystemExit(0)
+
+
 def main():
+    # we're a background reader: don't compete with what the user is doing
+    os.nice(10)
+    # Cockpit stops us with SIGTERM (or closes the pipe): stop log(1) too
+    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(signum, stop)
     try:
         sys.exit(run(sys.argv[1:]))
     except Usage as exc:
         sys.exit(f'journalctl: {exc}')
     except (BrokenPipeError, KeyboardInterrupt):
         sys.exit(0)
+    finally:
+        for proc in list(children):
+            proc.kill()
 
 
 if __name__ == '__main__':

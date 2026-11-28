@@ -4,8 +4,11 @@
 
 import json
 import os
+import signal
 import subprocess
 import sys
+import time
+from pathlib import Path
 
 import pytest
 
@@ -138,3 +141,40 @@ def test_newest_first() -> None:
     assert 0 < len(entries) <= 5
     stamps = [int(e['__REALTIME_TIMESTAMP']) for e in entries]
     assert stamps == sorted(stamps, reverse=True)
+
+
+def test_stops_log(tmp_path: Path) -> None:
+    """When Cockpit stops us, log(1) has to stop too: left behind, it keeps
+    reading the unified log, which is expensive for the whole system"""
+    pidfile = tmp_path / 'pid'
+    fake_log = tmp_path / 'log'
+    fake_log.write_text(f'#!/bin/sh\necho $$ > {pidfile}\nexec sleep 60\n')
+    fake_log.chmod(0o755)
+
+    env = {**os.environ, 'COCKPIT_JOURNALCTL_LOG': str(fake_log),
+           'PYTHONPATH': os.path.dirname(os.path.dirname(jm.__file__))}
+    shim = subprocess.Popen([sys.executable, '-m', 'cockpit.journalctl_macos', '-q', '--follow', '--lines=0', '--'],
+                            env=env, stdout=subprocess.DEVNULL)
+    for _ in range(100):
+        if pidfile.exists() and pidfile.read_text().strip():
+            break
+        time.sleep(0.05)
+    log_pid = int(pidfile.read_text())
+
+    shim.terminate()
+    assert shim.wait(timeout=10) == 0
+    for _ in range(100):
+        try:
+            os.kill(log_pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        os.kill(log_pid, signal.SIGKILL)
+        pytest.fail('log(1) was left running')
+
+
+def test_bounded() -> None:
+    # however far back the caller asks for, and however large a window gets
+    assert jm.LONGEST_LOOKBACK <= 6 * 3600
+    assert jm.MAX_WINDOW <= 300
