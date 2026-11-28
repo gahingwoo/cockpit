@@ -15,6 +15,18 @@ if sys.version_info < (3, 12):
     collect_ignore.append("ws")
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    # AF_UNIX socket paths are limited to 104 bytes on macOS, and its $TMPDIR
+    # (/var/folders/...) is long enough that sockets in tmp_path don't fit.
+    if sys.platform == 'darwin' and config.option.basetemp is None:
+        # New files take the group of their directory here (BSD semantics), so
+        # give our directory our own group instead of /tmp's 'wheel'.
+        parent = f'/tmp/cockpit-pytest-{os.getuid()}'
+        os.makedirs(parent, mode=0o700, exist_ok=True)
+        os.chown(parent, -1, os.getgid())
+        config.option.basetemp = f'{parent}/basetemp'
+
+
 def any_subprocesses() -> bool:
     # Make sure we don't leak subprocesses
     try:

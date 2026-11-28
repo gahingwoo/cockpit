@@ -86,11 +86,21 @@ BEIBOOT_GADGETS = {
     """,
     "check_os_release": r"""
     import os
+    import platform
+    import sys
     def check_os_release(_argv):
         try:
             with open('/etc/os-release') as f:
                 command('cockpit.check-os-release', f.read())
         except OSError:
+            if sys.platform == 'darwin':
+                # keep in sync with cockpit.bridge.darwin_os_release()
+                version = platform.mac_ver()[0]
+                codenames = {'13': 'ventura', '14': 'sonoma', '15': 'sequoia', '26': 'tahoe'}
+                codename = codenames.get(version.split('.')[0], '')
+                command('cockpit.check-os-release',
+                        f'ID=macos\nNAME=macOS\nVERSION_ID={version}\nVERSION_CODENAME={codename}\n')
+            else:
                 command('cockpit.check-os-release', "")
     """,
     "force_exec": r"""

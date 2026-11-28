@@ -25,4 +25,11 @@ supported_oses: 'list[dict[str, str | None]]' = [
     {"ID": "ubuntu", "VERSION_ID": "24.04"},
     {"ID": "ubuntu", "VERSION_ID": "25.10"},
     {"ID": "ubuntu", "VERSION_ID": "26.04"},
+
+    # no /etc/os-release: the bridge and beiboot make one up from the macOS
+    # version; see cockpit.bridge.darwin_os_release()
+    {"ID": "macos", "VERSION_CODENAME": "ventura"},
+    {"ID": "macos", "VERSION_CODENAME": "sonoma"},
+    {"ID": "macos", "VERSION_CODENAME": "sequoia"},
+    {"ID": "macos", "VERSION_CODENAME": "tahoe"},
 ]

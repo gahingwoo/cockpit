@@ -429,21 +429,22 @@ class TestSubprocessTransport:
 
     @pytest.mark.asyncio
     async def test_window_size(self) -> None:
-        protocol, transport = self.subprocess(['bash', '-ic',
+        # ask the pty itself: bash 3.2 (macOS) doesn't set $LINES/$COLUMNS here
+        protocol, transport = self.subprocess(['sh', '-c',
                                                """
                                                    while true; do
                                                        sleep 0.1
-                                                       echo ${LINES}x${COLUMNS}
+                                                       stty size
                                                    done
                                                """],
                                               pty=True,
                                               window=cockpit.transports.WindowSize({'rows': 22, 'cols': 33}))
         protocol.output = []
-        while b'22x33\r\n' not in protocol.get_output():
+        while b'22 33\r\n' not in protocol.get_output():
             await asyncio.sleep(0.1)
 
         transport.set_window_size(cockpit.transports.WindowSize({'rows': 44, 'cols': 55}))
-        while b'44x55\r\n' not in protocol.get_output():
+        while b'44 55\r\n' not in protocol.get_output():
             await asyncio.sleep(0.1)
 
         transport.close()

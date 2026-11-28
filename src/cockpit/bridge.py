@@ -10,6 +10,7 @@ import grp
 import json
 import logging
 import os
+import platform
 import pwd
 import shlex
 import socket
@@ -42,9 +43,7 @@ class InternalBus:
     exportees: List[bus.Slot]
 
     def __init__(self, exports: Iterable[Tuple[str, Type[bus.BaseObject]]]):
-        client_socket, server_socket = socket.socketpair()
-        self.client = bus.Bus.new(fd=client_socket.detach())
-        self.server = bus.Bus.new(fd=server_socket.detach(), server=True)
+        self.client, self.server = bus.Bus.new_pair()
         self.exportees = [self.server.add_object(path, cls()) for path, cls in exports]
 
     def export(self, path: str, obj: bus.BaseObject) -> None:
@@ -142,6 +141,8 @@ class Bridge(Router, PackagesListener):
             try:
                 file = open('/usr/lib/os-release', encoding='utf-8')
             except FileNotFoundError:
+                if sys.platform == 'darwin':
+                    return darwin_os_release()
                 logger.warning("Neither /etc/os-release nor /usr/lib/os-release exists")
                 return {}
 
@@ -259,6 +260,22 @@ def setup_logging(*, debug: bool) -> None:
                 continue
 
             logging.getLogger(module).setLevel(logging.DEBUG)
+
+
+# keep in sync with the check_os_release beiboot gadget
+MACOS_CODENAMES = {'13': 'ventura', '14': 'sonoma', '15': 'sequoia', '26': 'tahoe'}
+
+
+def darwin_os_release() -> Dict[str, str]:
+    """os-release(5) fields for macOS, which has no such file"""
+    version = platform.mac_ver()[0]
+    os_release = {'NAME': 'macOS', 'ID': 'macos', 'VERSION_ID': version, 'VERSION': version,
+                  'PRETTY_NAME': f'macOS {version}'.strip(), 'HOME_URL': 'https://www.apple.com/macos/'}
+    codename = MACOS_CODENAMES.get(version.split('.')[0])
+    if codename is not None:
+        os_release['VERSION_CODENAME'] = codename
+        os_release['PRETTY_NAME'] = f'macOS {version} ({codename.capitalize()})'
+    return os_release
 
 
 def parse_os_release(text: str) -> Dict[str, str]:

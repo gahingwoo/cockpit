@@ -14,19 +14,26 @@ import logging
 import os
 import select
 import signal
+import stat
 import struct
 import subprocess
 import termios
 from threading import Thread
-from typing import Any, ClassVar, Sequence
+from typing import Any, Callable, ClassVar, Sequence
 
 from .jsonutil import JsonObject, get_int
 
-sys_prctl = ctypes.CDLL(None).prctl
+# prctl() is Linux-only.  Elsewhere, subprocesses aren't killed automatically
+# when the bridge dies.
+sys_prctl: 'Callable[..., int] | None'
+try:
+    sys_prctl = ctypes.CDLL(None).prctl
+except AttributeError:
+    sys_prctl = None
 
 
 def prctl(*args: int) -> None:
-    if sys_prctl(*args) != 0:
+    if sys_prctl is not None and sys_prctl(*args) != 0:
         raise OSError('prctl() failed')
 
 
@@ -495,7 +502,31 @@ class Spooler:
         self._fd = os.dup(fd)
 
         os.set_blocking(self._fd, False)
-        loop.add_reader(self._fd, self._read_ready)
+
+        # Regular files are always readable, but poll()ing them is broken:
+        # epoll refuses them (EPERM), and kqueue (macOS) never reports EOF.
+        # Reads from them never block, so just read everything now.
+        if stat.S_ISREG(os.fstat(self._fd).st_mode):
+            self._read_all()
+            return
+
+        try:
+            loop.add_reader(self._fd, self._read_ready)
+        except PermissionError:
+            # some other file type that epoll doesn't support
+            self._read_all()
+
+    def _read_all(self) -> None:
+        # Only for files that are always readable: they can't return EAGAIN
+        while self._fd != -1:
+            try:
+                data = os.read(self._fd, 8192)
+            except OSError:  # including BlockingIOError, which shouldn't happen here
+                data = b''
+            if data:
+                self._contents.append(data)
+            else:
+                self.close()
 
     def _read_ready(self) -> None:
         try:

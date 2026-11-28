@@ -54,7 +54,7 @@ class cockpit_LoginMessages(bus.Object):
 
 class cockpit_Machines(bus.Object):
     path: Path
-    watch: pathwatch.PathWatch
+    watch: Optional[pathwatch.PathWatch]
     pending_notify: Optional[asyncio.Handle]
 
     # D-Bus implementation
@@ -101,6 +101,10 @@ class cockpit_Machines(bus.Object):
         with open(self.path.joinpath(filename), 'w') as fp:
             json.dump(contents, fp, indent=2)
 
+        # Without a watch, nobody else will notice that we changed the file
+        if self.watch is None:
+            self.notify()
+
     def notify(self) -> None:
         def _notify_now() -> None:
             self.properties_changed('cockpit.Machines', {}, ['Machines'])
@@ -122,7 +126,12 @@ class cockpit_Machines(bus.Object):
 
         # ignore the first callback
         self.pending_notify = ...
-        self.watch = pathwatch.PathWatch(str(self.path), self)
+        try:
+            self.watch = pathwatch.PathWatch(str(self.path), self)
+        except OSError as exc:
+            # e.g. no inotify on this platform: we can still notice our own changes
+            logger.debug('Not watching %s for changes: %s', self.path, exc)
+            self.watch = None
         self.pending_notify = None
 
 

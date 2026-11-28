@@ -15,6 +15,8 @@ import os
 import pwd
 import re
 import stat
+import struct
+import sys
 import tempfile
 from pathlib import Path
 from typing import Callable, Generator, Iterable
@@ -43,8 +45,70 @@ logger = logging.getLogger(__name__)
 
 @functools.lru_cache()
 def my_umask() -> int:
-    match = re.search(r'^Umask:\s*0([0-7]*)$', Path('/proc/self/status').read_text(), re.M)
+    try:
+        status = Path('/proc/self/status').read_text()
+    except FileNotFoundError:
+        # No /proc (macOS and others): os.umask() can only be read by setting
+        # it.  This runs once, early, before we start any threads.
+        umask = os.umask(0o077)
+        os.umask(umask)
+        return umask
+    match = re.search(r'^Umask:\s*0([0-7]*)$', status, re.M)
     return (match and int(match.group(1), 8)) or 0o077
+
+
+if hasattr(os, 'posix_fallocate'):
+    def preallocate(fd: int, size: int) -> None:
+        os.posix_fallocate(fd, 0, size)
+
+elif sys.platform == 'darwin':
+    def preallocate(fd: int, size: int) -> None:
+        # macOS has no posix_fallocate(): reserve the space with F_PREALLOCATE
+        # instead.  Unlike posix_fallocate(), this leaves the file size alone.
+        import fcntl
+        F_PREALLOCATE, F_ALLOCATEALL, F_PEOFPOSMODE = 42, 0x4, 3  # <sys/fcntl.h>
+        fstore = struct.pack('Iiqqq', F_ALLOCATEALL, F_PEOFPOSMODE, 0, size, 0)  # fstore_t
+        fcntl.fcntl(fd, F_PREALLOCATE, fstore)
+
+else:
+    def preallocate(fd: int, size: int) -> None:
+        pass  # only a hint: we'll find out about ENOSPC when writing
+
+
+if sys.platform == 'linux':
+    def open_path(path: str, *, follow: bool = True) -> Handle:
+        return Handle.open(path, os.O_PATH if follow else os.O_PATH | os.O_NOFOLLOW)
+
+    def fd_path(fd: int) -> str:
+        return f'/proc/self/fd/{fd}'
+
+else:
+    import fcntl
+
+    def open_path(path: str, *, follow: bool = True) -> Handle:
+        # There's no O_PATH outside of Linux.  On macOS, O_EVTONLY opens files
+        # and directories that we can read, and O_SYMLINK opens a symlink
+        # itself, like O_PATH | O_NOFOLLOW.  Directories that we can only
+        # search need O_SEARCH.  Files that we can't read can't be opened:
+        # that's EACCES here, where Linux would succeed.
+        flags = 0 if follow else getattr(os, 'O_SYMLINK', os.O_NOFOLLOW)
+        if path.endswith('/'):
+            flags |= os.O_DIRECTORY  # Linux gives ENOTDIR for 'file/'; macOS doesn't always
+        try:
+            return Handle.open(path, getattr(os, 'O_EVTONLY', os.O_RDONLY) | flags)
+        except PermissionError:
+            if not hasattr(os, 'O_SEARCH'):
+                raise
+            try:
+                return Handle.open(path, os.O_SEARCH | os.O_DIRECTORY | (0 if follow else os.O_NOFOLLOW))
+            except NotADirectoryError:
+                pass
+            raise
+
+    def fd_path(fd: int) -> str:
+        # No /proc/self/fd: ask the kernel for the path (macOS: F_GETPATH)
+        buf = fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024))  # MAXPATHLEN
+        return os.fsdecode(buf.rstrip(b'\0'))
 
 
 def tag_from_stat(buf: os.stat_result) -> str:
@@ -226,7 +290,7 @@ class FsReplaceChannel(AsyncChannel):
             if size is not None:
                 logger.debug('fallocate(%s.tmp, %d)', path, size)
                 if size:  # posix_fallocate() of 0 bytes is EINVAL
-                    await self.in_thread(os.posix_fallocate, fd, 0, size)
+                    await self.in_thread(preallocate, fd, size)
                 self.ready()  # ...only after that worked
 
             written = 0
@@ -239,7 +303,8 @@ class FsReplaceChannel(AsyncChannel):
                 logger.debug('ftruncate(%s.tmp, %d)', path, written)
                 await self.in_thread(os.ftruncate, fd, written)
 
-            await self.in_thread(os.fdatasync, fd)
+            # fdatasync() is missing on macOS, where fsync() is the equivalent
+            await self.in_thread(getattr(os, 'fdatasync', os.fsync), fd)
 
             if tag is None:
                 # no preconditions about what currently exists or not
@@ -266,12 +331,15 @@ class FsReplaceChannel(AsyncChannel):
                     # chown/chmod from the existing file permissions
                     apply_file_mode(fd, stat.S_IMODE(buf.st_mode))
                     chown_if_required(fd, buf)
-                    try:
-                        selinux_context = os.getxattr(path_fd, 'security.selinux')
-                        os.setxattr(fd, 'security.selinux', selinux_context)
-                        logger.debug("SELinux context '%s' set on '%s'", selinux_context, path)
-                    except OSError as exc:
-                        logger.exception("Error getting or setting SELinux context from original file: '%s'", exc)
+                    # SELinux is Linux-only, and so is os.getxattr()
+                    if hasattr(os, 'getxattr'):
+                        try:
+                            selinux_context = os.getxattr(path_fd, 'security.selinux')
+                            os.setxattr(fd, 'security.selinux', selinux_context)
+                            logger.debug("SELinux context '%s' set on '%s'", selinux_context, path)
+                        except OSError as exc:
+                            logger.exception("Error getting or setting SELinux context from original file: '%s'",
+                                             exc)
                 finally:
                     os.close(path_fd)
 
@@ -434,7 +502,7 @@ class FsInfoChannel(Channel, PathWatchListener):
                     return os.access(name, mode, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
                 else:
                     # This is the given path for which systemd_ctypes has already resolved the symlink
-                    return os.access(f'/proc/self/fd/{dir_fd}', mode, follow_symlinks=True)
+                    return os.access(fd_path(dir_fd), mode, follow_symlinks=True)
             except OSError:
                 return None
 
@@ -577,7 +645,7 @@ class FsInfoChannel(Channel, PathWatchListener):
         entries = {''}
         if self.fnmatch:
             try:
-                entries.update(os.listdir(f'/proc/self/fd/{self.fd}'))
+                entries.update(os.listdir(fd_path(self.fd)))
                 self.effective_fnmatch = self.fnmatch
             except OSError:
                 # If we failed to get an initial list, then report nothing from now on
@@ -636,7 +704,7 @@ class FsInfoChannel(Channel, PathWatchListener):
 
         if not self.watch:
             try:
-                fd = Handle.open(self.path, os.O_PATH if self.follow else os.O_PATH | os.O_NOFOLLOW)
+                fd = open_path(self.path, follow=self.follow)
             except OSError as exc:
                 assert exc.errno  # ruff: ignore[pytest-assert-in-except] - mypy thinks that errno can be None
                 self.report_error(exc.errno)

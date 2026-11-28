@@ -336,8 +336,8 @@ async def test_no_login_messages(transport: MockTransport) -> None:
 
 @pytest.fixture
 def login_messages_envvar(monkeypatch):
-    if sys.version_info < (3, 8):
-        pytest.skip("os.memfd_create new in 3.8")
+    if not hasattr(os, 'memfd_create'):
+        pytest.skip("os.memfd_create is new in 3.8 and Linux-only")
     fd = os.memfd_create('login messages')
     os.write(fd, b"msg")
     # this is questionable (since it relies on ordering of fixtures), but it works
@@ -431,7 +431,9 @@ async def test_internal_metrics(transport: MockTransport) -> None:
 @pytest.mark.asyncio
 async def test_fsread1_errors(transport: MockTransport, tmp_path: Path) -> None:
     if os.geteuid() != 0:
-        await transport.check_open('fsread1', path='/etc/shadow', problem='access-denied')
+        unreadable = tmp_path / 'unreadable'
+        unreadable.touch(mode=0)
+        await transport.check_open('fsread1', path=str(unreadable), problem='access-denied')
     else:
         print('running as root, skipping access-denied check')
     await transport.check_open('fsread1', path='/', problem='internal-error',
@@ -444,7 +446,7 @@ async def test_fsread1_errors(transport: MockTransport, tmp_path: Path) -> None:
     # default read size limit
     big_file = tmp_path / 'bigfile.img'
     fd = os.open(big_file, os.O_RDWR | os.O_CREAT)
-    os.posix_fallocate(fd, 0, 17 * 1024 * 1024)
+    os.ftruncate(fd, 17 * 1024 * 1024)  # sparse is fine: only the size matters
     os.close(fd)
     await transport.check_open('fsread1', path=str(big_file),
                                problem='too-large')
@@ -457,10 +459,10 @@ async def test_fsread1_errors(transport: MockTransport, tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_fsread1_size_hint(transport: MockTransport) -> None:
     data = None
-    stat = os.stat('/usr/lib/os-release')
-    with open('/usr/lib/os-release', 'rb') as fp:
+    stat = os.stat('/etc/passwd')
+    with open('/etc/passwd', 'rb') as fp:
         data = fp.read()
-    ch = await transport.check_open('fsread1', path='/usr/lib/os-release', binary='raw',
+    ch = await transport.check_open('fsread1', path='/etc/passwd', binary='raw',
                                     reply_keys={'size-hint': stat.st_size})
     await transport.assert_data(ch, data)
 
@@ -979,9 +981,10 @@ async def test_channel(bridge: Bridge, transport: MockTransport, channeltype, tm
             if command == 'ready':
                 if 'spawn' in args:
                     assert isinstance(control['pid'], int)
-                    with open(f"/proc/{control['pid']}/cmdline") as f:
-                        # the kernel might not be completely done with exec() yet
-                        assert f.read() in ('cat\0', '')
+                    if os.path.isdir('/proc'):  # Linux; elsewhere we just trust the pid
+                        with open(f"/proc/{control['pid']}/cmdline") as f:
+                            # the kernel might not be completely done with exec() yet
+                            assert f.read() in ('cat\0', '')
                 # If we get ready, it's our turn to send data first.
                 # Hopefully we didn't receive any before.
                 assert not saw_data
