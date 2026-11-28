@@ -137,7 +137,7 @@ def scan() -> Dict[str, Dict[str, Dict[str, Any]]]:
                     'Block': block(vol, volume.get('CapacityInUse', 0), '/',
                                    IdUsage='filesystem', IdType='apfs', IdLabel=volume.get('VolumeName', ''),
                                    IdUUID=volume.get('VolumeUUID', ''), HintName=volume.get('VolumeName', ''),
-                                   HintIgnore=True,
+                                   HintIgnore=True, HintSystem=internal,
                                    Configuration=fstab(volume.get('MountPoint'), volume.get('VolumeUUID', ''),
                                                        'apfs', internal=internal)),
                     'Filesystem': filesystem(volume.get('MountPoint'), volume.get('Size', 0)),
@@ -161,7 +161,8 @@ def scan() -> Dict[str, Dict[str, Dict[str, Any]]]:
             'RotationRate': 0 if info.get('SolidState') else -1,
             'ConnectionBus': 'usb' if info.get('BusProtocol') == 'USB' else '',
             'Seat': 'seat0', 'Removable': removable, 'Ejectable': bool(info.get('Ejectable')),
-            'SortKey': name, 'CanPowerOff': False, 'SiblingId': '',
+            # "diskutil eject" unmounts and lets go of a disk, so that it can be unplugged
+            'SortKey': name, 'CanPowerOff': bool(info.get('Ejectable')) and not info.get('Internal'), 'SiblingId': '',
         }}
 
         scheme = disk.get('Content', '')
@@ -174,7 +175,7 @@ def scan() -> Dict[str, Dict[str, Dict[str, Any]]]:
             pinfo = diskutil('info', '-plist', pname)
             content = part.get('Content', '')
             fstype = FS_TYPES.get(pinfo.get('FilesystemType', ''), pinfo.get('FilesystemType', ''))
-            props: Dict[str, Any] = {'HintName': part.get('VolumeName', '')}
+            props: Dict[str, Any] = {'HintName': part.get('VolumeName', ''), 'HintSystem': not removable}
             if content == 'Apple_APFS' or pname in stores.values():
                 props.update(IdUsage='other', IdType='apfs_container')
             elif fstype:
@@ -242,6 +243,41 @@ SIGNATURES: Dict[str, Dict[str, str]] = {
 }
 
 
+async def run_diskutil(*args: str) -> str:
+    """Run diskutil to change something; its complaint is the error"""
+    process = await asyncio.create_subprocess_exec('diskutil', *args, stdout=asyncio.subprocess.PIPE,
+                                                   stderr=asyncio.subprocess.PIPE)
+    stdout, stderr = await process.communicate()
+    if process.returncode != 0:
+        message = (stderr or stdout).decode(errors='replace').strip()
+        raise bus.BusError('org.freedesktop.UDisks2.Error.Failed', message or f'diskutil {args[0]} failed')
+    return stdout.decode(errors='replace')
+
+
+class FilesystemMethods:
+    """Mounting and unmounting, where macOS wants it: in /Volumes"""
+    @bus.Interface.Method(['s'], ['a{sv}'])
+    async def mount(self: 'UDisksObject', _options: object) -> str:
+        await run_diskutil('mount', self.device)
+        await self.manager.refresh()
+        mount_points = self.data['Filesystem']['MountPoints']
+        return mount_points[0].rstrip(b'\0').decode() if mount_points else ''
+
+    @bus.Interface.Method([], ['a{sv}'])
+    async def unmount(self: 'UDisksObject', _options: object) -> None:
+        await run_diskutil('unmount', self.device)
+        await self.manager.refresh()
+
+
+class DriveMethods:
+    @bus.Interface.Method([], ['a{sv}'])
+    async def power_off(self: 'UDisksObject', _options: object) -> None:
+        if not self.data['Drive']['CanPowerOff']:
+            raise bus.BusError('org.freedesktop.UDisks2.Error.NotSupported', 'This drive can not be ejected')
+        await run_diskutil('eject', self.data['Drive']['SortKey'])
+        await self.manager.refresh()
+
+
 class ManagerMethods:
     """What the storage page asks the manager: nothing can be formatted,
     resized or added here yet"""
@@ -273,8 +309,9 @@ def interface_class(short: str) -> type:
 
         prop.getter(getter)
         namespace[f'_{name}'] = prop
-    if short == 'Manager':
-        namespace.update({key: value for key, value in vars(ManagerMethods).items()
+    methods = {'Manager': ManagerMethods, 'Filesystem': FilesystemMethods, 'Drive': DriveMethods}.get(short)
+    if methods:
+        namespace.update({key: value for key, value in vars(methods).items()
                           if isinstance(value, bus.Interface.Method)})
     return type('org_freedesktop_UDisks2_' + short.replace('.', '_'), (bus.Interface,), namespace)
 
@@ -285,6 +322,11 @@ _classes: Dict[Tuple[str, ...], type] = {}
 
 class UDisksObject(bus.Object):
     data: Dict[str, Dict[str, Any]]
+    manager: 'UDisks'
+
+    @property
+    def device(self) -> str:
+        return self.data['Block']['Device'].rstrip(b'\0').decode()
 
 
 def make_object(data: Dict[str, Dict[str, Any]]) -> UDisksObject:
@@ -315,7 +357,7 @@ class UDisks(bus.Object, interface='org.freedesktop.DBus.ObjectManager'):
         self.add_object = add_object
         self.objects: Dict[str, Tuple[UDisksObject, Any]] = {}
         self.timer: Optional[asyncio.TimerHandle] = None
-        self.scanning = False
+        self.lock = asyncio.Lock()
         # the disks are only read once somebody asks: that takes a moment
         self.update({f'{PREFIX}/Manager': MANAGER}, emit=False)
 
@@ -337,23 +379,23 @@ class UDisks(bus.Object, interface='org.freedesktop.DBus.ObjectManager'):
                         obj.properties_changed(f'org.freedesktop.UDisks2.{short}', changed, [])
             else:
                 obj = make_object(data)
+                obj.manager = self
                 self.objects[path] = (obj, self.add_object(path, obj))
                 if emit:
                     self.interfaces_added(path, variants(data))
 
-    async def refresh(self) -> None:
-        if self.scanning:
+    async def refresh(self, *, if_idle: bool = False) -> None:
+        """Look again.  After a change, always, after the one that is
+        running; every now and then, only when not already looking."""
+        if if_idle and self.lock.locked():
             return
-        self.scanning = True
-        try:
+        async with self.lock:
             objects = await asyncio.get_running_loop().run_in_executor(None, scan)
             self.update(objects, emit=True)
-        finally:
-            self.scanning = False
 
     def schedule(self) -> None:
         def tick() -> None:
-            asyncio.get_running_loop().create_task(self.refresh())
+            asyncio.get_running_loop().create_task(self.refresh(if_idle=True))
             self.schedule()
         self.timer = asyncio.get_running_loop().call_later(REFRESH_INTERVAL, tick)
 

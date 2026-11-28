@@ -115,3 +115,42 @@ def test_exported(fake_diskutil: None) -> None:
         del slots
 
     asyncio.run(run())
+
+
+def test_actions(fake_diskutil: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    ran = []
+
+    async def run_diskutil(*args: str) -> str:
+        await asyncio.sleep(0)
+        ran.append(args)
+        if args[0] == 'eject' and args[1] == 'disk0':
+            raise bus.BusError('org.freedesktop.UDisks2.Error.Failed', 'refused')
+        return ''
+    monkeypatch.setattr(u, 'run_diskutil', run_diskutil)
+
+    async def run() -> None:
+        client, server = bus.Bus.new_pair()
+        slots = u.export(server.add_object)
+        objects, = await client.call_method_async(None, u.PREFIX, 'org.freedesktop.DBus.ObjectManager',
+                                                  'GetManagedObjects')
+
+        path = u.block_path('disk4s1')
+        mount_point, = await client.call_method_async(None, path, 'org.freedesktop.UDisks2.Filesystem',
+                                                      'Mount', 'a{sv}', {})
+        assert mount_point == '/Volumes/STICK'
+        await client.call_method_async(None, path, 'org.freedesktop.UDisks2.Filesystem', 'Unmount', 'a{sv}', {})
+
+        # only external disks can be ejected
+        drives = {objects[p]['org.freedesktop.UDisks2.Drive']['SortKey'].value: p
+                  for p in objects if '/drives/' in p}
+        assert objects[drives['disk4']]['org.freedesktop.UDisks2.Drive']['CanPowerOff'].value
+        await client.call_method_async(None, drives['disk4'], 'org.freedesktop.UDisks2.Drive', 'PowerOff',
+                                       'a{sv}', {})
+        with pytest.raises(bus.BusError, match='NotSupported'):
+            await client.call_method_async(None, drives['disk0'], 'org.freedesktop.UDisks2.Drive', 'PowerOff',
+                                           'a{sv}', {})
+
+        assert ran == [('mount', '/dev/disk4s1'), ('unmount', '/dev/disk4s1'), ('eject', 'disk4')]
+        del slots
+
+    asyncio.run(run())
