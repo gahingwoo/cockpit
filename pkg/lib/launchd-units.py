@@ -47,6 +47,24 @@ for line in (services.group(1) if services else '').splitlines():
         pid, status, label = match.groups()
         running[label] = {'pid': int(pid) or None, 'status': 0 if status == '-' else int(status)}
 
+# System Integrity Protection: even root can't change the jobs from /System
+sip = 'enabled' in run('csrutil', 'status')
+
+# signals that mean that a program crashed, rather than that it was stopped
+CRASH_SIGNALS = {4, 5, 6, 7, 8, 10, 11, 12}  # ILL TRAP ABRT EMT FPE BUS SEGV SYS
+
+
+def has_failed(job):
+    """launchd has no failed state.  Many jobs run once, or on demand, and
+    exit with a non-zero status as part of normal operation, or because they
+    have nothing to do on this hardware.  So a job only failed if it crashed,
+    or if launchd should keep it running and it isn't."""
+    if job['pid'] or not job['loaded']:
+        return False
+    status = job['status']
+    return -status in CRASH_SIGNALS or (job['keep_alive'] is True and status != 0)
+
+
 disabled = {}
 for match in re.finditer(r'"([^"]+)" => (enabled|disabled|true|false)', run('launchctl', 'print-disabled', domain)):
     disabled[match.group(1)] = match.group(2) in ('disabled', 'true')
@@ -72,18 +90,21 @@ for directory in dirs:
         arguments = plist.get('ProgramArguments') or []
         program = plist.get('Program') or (arguments[0] if arguments else '')
         keep_alive = plist.get('KeepAlive')
-        jobs[label] = {
+        job = jobs[label] = {
             'label': label,
             'path': path,
             'program': program,
             'arguments': [str(a) for a in arguments],
             'run_at_load': bool(plist.get('RunAtLoad')),
-            'keep_alive': bool(keep_alive) if not isinstance(keep_alive, dict) else True,
+            # True: always; 'conditional': depending on conditions
+            'keep_alive': bool(keep_alive) if not isinstance(keep_alive, dict) else 'conditional',
             'disabled': disabled.get(label, bool(plist.get('Disabled', False))),
             'loaded': label in running,
             'pid': running.get(label, {}).get('pid'),
             'started': started.get(running.get(label, {}).get('pid') or 0, 0),
             'status': running.get(label, {}).get('status', 0),
+            'protected': sip and path.startswith('/System/'),
         }
+        job['failed'] = has_failed(job)
 
 print(json.dumps({'domain': domain, 'jobs': list(jobs.values())}))

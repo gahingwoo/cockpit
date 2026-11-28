@@ -25,6 +25,8 @@ import * as python from "python";
 import { is_macos } from "./machine-info.js";
 import launchd_units_py from "./launchd-units.py";
 
+const _ = cockpit.gettext;
+
 const BUS_NAME = "org.freedesktop.systemd1";
 const O_MANAGER = "/org/freedesktop/systemd1";
 const I_MANAGER = "org.freedesktop.systemd1.Manager";
@@ -35,7 +37,8 @@ const MAX_UINT64 = 2 ** 64 - 1;
 
 /**
  * @typedef {{ label: string, path: string, program: string, arguments: string[], run_at_load: boolean,
- *             keep_alive: boolean, disabled: boolean, loaded: boolean, pid: number | null, started: number, status: number }} Job
+ *             keep_alive: boolean | "conditional", disabled: boolean, loaded: boolean, pid: number | null, started: number,
+ *             status: number, failed: boolean, protected: boolean }} Job
  * @typedef {{ job: Job, Id: string, Names: string[], Description: string, LoadState: string, ActiveState: string,
  *             SubState: string, UnitFileState: string, FragmentPath: string, path: string }} Unit
  * @typedef {(path: string, iface: string, member: string, args: any[]) => void} SignalCallback
@@ -82,13 +85,13 @@ class MacSystemdClient {
         const units = {};
         for (const job of jobs) {
             const id = job.label + ".service";
-            const failed = !job.pid && job.loaded && job.status !== 0;
+            const failed = job.failed;
             const unit = {
                 job,
                 Id: id,
                 Names: [id],
-                // what runs, as launchd jobs have no description
-                Description: job.program ? job.program.split("/").pop() : job.label,
+                // launchd jobs have no description; systemd uses the name then
+                Description: id,
                 LoadState: "loaded",
                 ActiveState: job.pid ? "active" : (failed ? "failed" : "inactive"),
                 SubState: job.pid ? "running" : (failed ? "failed" : "dead"),
@@ -127,8 +130,12 @@ class MacSystemdClient {
             FragmentPath: variant("s", unit.FragmentPath),
             SourcePath: variant("s", ""),
             Following: variant("s", ""),
-            CanStart: variant("b", true),
-            CanStop: variant("b", true),
+            CanStart: variant("b", !unit.job.protected),
+            CanStop: variant("b", !unit.job.protected),
+            // even root can't change these jobs
+            RefuseManualStart: variant("b", unit.job.protected),
+            RefuseManualStop: variant("b", unit.job.protected),
+            RefuseManualReason: variant("s", unit.job.protected ? _("Protected by System Integrity Protection") : ""),
             CanReload: variant("b", false),
             CanIsolate: variant("b", false),
             ActiveEnterTimestamp: variant("t", unit.job.started * 1000000),
@@ -187,6 +194,9 @@ class MacSystemdClient {
         const unit = this.unit_by_name(name);
         if (!unit)
             throw dbus_error("org.freedesktop.systemd1.NoSuchUnit", `Unit ${name} not found.`);
+        if (unit.job.protected)
+            throw dbus_error("org.freedesktop.DBus.Error.AccessDenied",
+                             cockpit.format(_("$0 is protected by System Integrity Protection."), unit.job.label));
         const target = `${this.domain}/${unit.job.label}`;
         const quietly = (/** @type {Promise<string>} */ promise) =>
             promise.catch(ex => console.debug("launchctl:", ex.message));
