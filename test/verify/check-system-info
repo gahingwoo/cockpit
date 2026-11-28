@@ -311,8 +311,8 @@ class TestSystemInfo(testlib.MachineCase):
         # check if it's mounted as the memory tests umount it.
         self.addCleanup(m.execute, "! mountpoint -q /sys/class/dmi/id || umount /sys/class/dmi/id")
         self.login_and_go("/system")
-        # asset tag should be hidden
-        b.wait_not_present('#system_information_asset_tag_text')
+        # serial number should be hidden
+        b.wait_not_present('#system_information_serial_number_text')
 
         # Hardware should be hidden
         b.wait_not_present('#system_information_hardware_text')
@@ -359,9 +359,9 @@ class TestSystemInfo(testlib.MachineCase):
         b.enter_page('/system')
         b.wait_in_text('#system_information_hardware_text', "brdven brdnam")
         if m.execute("uname -m").strip() == "x86_64":
-            b.wait_in_text('#system_information_asset_tag_text', "PL1234")
+            b.wait_in_text('#system_information_serial_number_text', "PL1234")
         else:
-            b.wait_not_present('#system_information_asset_tag_text')
+            b.wait_not_present('#system_information_serial_number_text')
         b.click(hardware_page_link)
 
         # /proc/cpuinfo on x86; very incomplete, just what pkg/lib/machine-info.js looks at

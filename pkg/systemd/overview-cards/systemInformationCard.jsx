@@ -21,7 +21,7 @@ export class SystemInformationCard extends React.Component {
         this.state = {
             machineID: null,
             model: null,
-            assetTag: null,
+            serialNumber: null,
             systemUptime: null,
         };
         this.getSystemUptime = this.getSystemUptime.bind(this);
@@ -59,16 +59,16 @@ export class SystemInformationCard extends React.Component {
                     else
                         this.setState({ model: vendor + " " + name });
 
-                    this.setState({ assetTag: fields.product_serial || fields.chassis_serial });
+                    this.setState({ serialNumber: fields.product_serial || fields.chassis_serial });
                 })
                 .catch(ex => {
                     // try DeviceTree
                     machine_info.devicetree_info() // not-covered: coverage only runs on x86_64
-                            .then(fields => this.setState({ assetTag: fields.serial, model: fields.model }))
+                            .then(fields => this.setState({ serialNumber: fields.serial, model: fields.model }))
                             .catch(dmiex => {
                                 console.debug("couldn't read dmi info: " + ex.toString());
                                 console.debug("couldn't read DeviceTree info: " + dmiex.toString());
-                                this.setState({ assetTag: null, model: null });
+                                this.setState({ serialNumber: null, model: null });
                             });
                 });
     }
@@ -95,10 +95,10 @@ export class SystemInformationCard extends React.Component {
                                     <div id="system_information_hardware_text">{this.state.model}</div>
                                 </td>
                             </tr>}
-                            {this.state.assetTag && <tr className="pf-v6-c-table__tr">
-                                <th className="pf-v6-c-table__th" scope="row">{_("Asset tag")}</th>
+                            {this.state.serialNumber && <tr className="pf-v6-c-table__tr">
+                                <th className="pf-v6-c-table__th" scope="row">{_("Serial number")}</th>
                                 <td className="pf-v6-c-table__td">
-                                    <div id="system_information_asset_tag_text">{this.state.assetTag}</div>
+                                    <div id="system_information_serial_number_text">{this.state.serialNumber}</div>
                                 </td>
                             </tr>}
                             <tr className="pf-v6-c-table__tr">
