@@ -52,7 +52,7 @@
         "logs": {
             "label": "Logs",
             "order": 20,
-            "conditions": [{"any": [{"path-exists": "/usr/bin/journalctl"}, {"path-exists": "/bin/journalctl"}]}],
+            "conditions": [{"any": [{"path-exists": "/usr/bin/journalctl"}, {"path-exists": "/bin/journalctl"}, {"path-exists": "/usr/bin/log"}]}],
             "docs": [
                 {
                     "label": "Reviewing logs",

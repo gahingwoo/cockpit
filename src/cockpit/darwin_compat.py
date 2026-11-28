@@ -12,9 +12,12 @@ the PATH that our spawned processes inherit.
 
 `getent` isn't part of coreutils and doesn't exist on macOS, so if there is
 none we provide a small one for the `passwd` and `group` databases, based on
-the Python pwd and grp modules (which go through Open Directory).
+the Python pwd and grp modules (which go through Open Directory).  Likewise
+`journalctl`, on top of the unified log; see journalctl_macos.
 """
 
+import importlib.abc
+import importlib.util
 import logging
 import os
 import re
@@ -100,9 +103,19 @@ def private_dir() -> Optional[str]:
     return path
 
 
-def install_getent(directory: str) -> None:
-    script = f'#!{sys.executable}\n{GETENT}'
-    target = os.path.join(directory, 'getent')
+def journalctl_source() -> str:
+    # also works from beipack, whose loader is a SourceLoader
+    spec = importlib.util.find_spec('cockpit.journalctl_macos')
+    assert spec is not None
+    assert isinstance(spec.loader, importlib.abc.InspectLoader)
+    source = spec.loader.get_source('cockpit.journalctl_macos')
+    assert source is not None
+    return source
+
+
+def install_tool(directory: str, name: str, source: str) -> None:
+    script = f'#!{sys.executable}\n{source}'
+    target = os.path.join(directory, name)
     try:
         with open(target) as file:
             if file.read() == script:
@@ -147,14 +160,17 @@ def setup_path(gnubin_dirs: Sequence[str] = GNUBIN_DIRS) -> None:
     elif gnubin not in entries:
         prepend.append(gnubin)
 
-    if find_on_path('getent', path) is None:
-        directory = private_dir()
-        if directory is not None:
-            try:
-                install_getent(directory)
-                prepend.append(directory)
-            except OSError as exc:
-                logger.warning('Cannot provide getent: %s', exc)
+    # getent(1) doesn't exist on macOS, and journalctl(1) is the unified log
+    tools = [(name, source) for name, source in (('getent', lambda: GETENT), ('journalctl', journalctl_source))
+             if find_on_path(name, path) is None]
+    directory = private_dir() if tools else None
+    if directory is not None:
+        try:
+            for name, source in tools:
+                install_tool(directory, name, source())
+            prepend.append(directory)
+        except OSError as exc:
+            logger.warning('Cannot provide %s: %s', ', '.join(name for name, _ in tools), exc)
 
     if prepend:
         os.environ['PATH'] = os.pathsep.join(prepend + entries)
