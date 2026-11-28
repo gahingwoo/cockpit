@@ -17,6 +17,8 @@ import { TextInput } from "@patternfly/react-core/dist/esm/components/TextInput/
 import host_keys_script from "./ssh-list-host-keys.sh";
 import cockpit from "cockpit";
 import { superuser } from "superuser";
+import { hostname1_proxy } from "hostname1.js";
+import { is_macos } from "machine-info.js";
 import { useObject, useEvent } from "hooks.js";
 import { EmptyStatePanel } from "cockpit-components-empty-state.jsx";
 import { ServerTimeConfig } from 'serverTime.js';
@@ -32,6 +34,9 @@ const _ = cockpit.gettext;
 
 export const ConfigurationCard = ({ hostname }) => {
     const Dialogs = useDialogs();
+    // realmd and tuned don't exist on macOS
+    const [macos, setMacos] = useState(/** @type {boolean | null} */ (null));
+    useInit(() => { is_macos().then(setMacos) });
     const realmd_client = useObject(() => new RealmdClient(), null, []);
     useEvent(realmd_client, "changed");
 
@@ -63,15 +68,15 @@ export const ConfigurationCard = ({ hostname }) => {
                             <td className="pf-v6-c-table__td" data-label="system-time"><ServerTimeConfig /></td>
                         </tr>
 
-                        <tr className="pf-v6-c-table__tr">
+                        {macos === false && <tr className="pf-v6-c-table__tr">
                             <th className="pf-v6-c-table__th" scope="row">{_("Domain")}</th>
                             <td className="pf-v6-c-table__td"><RealmButton realmd_client={realmd_client} /></td>
-                        </tr>
+                        </tr>}
 
-                        <tr className="pf-v6-c-table__tr">
+                        {macos === false && <tr className="pf-v6-c-table__tr">
                             <th className="pf-v6-c-table__th" scope="row">{_("Performance profile")}</th>
                             <td className="pf-v6-c-table__td"><TunedPerformanceProfile /></td>
-                        </tr>
+                        </tr>}
 
                         <CryptoPolicyRow />
 
@@ -202,11 +207,9 @@ const PageSystemInformationChangeHostname = () => {
     const [error, set_error] = useState([]);
 
     useInit(() => {
-        const client = cockpit.dbus('org.freedesktop.hostname1', { superuser: "try" });
-        const hostname_proxy = client.proxy();
-
-        hostname_proxy.wait()
-                .then(() => {
+        hostname1_proxy({ superuser: "try" })
+                .then(hostname_proxy => hostname_proxy.wait().then(() => hostname_proxy))
+                .then(hostname_proxy => {
                     const initial_hostname = hostname_proxy.StaticHostname || "";
                     const initial_pretty_hostname = hostname_proxy.PrettyHostname || "";
 

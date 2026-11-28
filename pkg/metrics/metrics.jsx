@@ -339,10 +339,9 @@ class CurrentMetrics extends React.Component {
     }
 
     updateLoad() {
-        cockpit.file("/proc/loadavg").read()
-                .then(content => {
-                    // format: three load averages, then process counters; e.g.: 0.67 1.00 0.78 2/725 87151
-                    this.setState({ loadAvg: content.split(' ').slice(0, 3) });
+        machine_info.load_average()
+                .then(loadAvg => {
+                    this.setState({ loadAvg });
                     // update it again regularly
                     window.setTimeout(this.updateLoad, 5000);
                 })

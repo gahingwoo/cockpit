@@ -6,7 +6,40 @@
 import cockpit from "cockpit";
 const _ = cockpit.gettext;
 
-export const cpu_ram_info = () =>
+// macOS has no /proc or /sys; the bridge reports it with ID=macos.
+/** @type {Promise<boolean> | null} */
+let macos_promise = null;
+export function is_macos() {
+    if (!macos_promise)
+        macos_promise = cockpit.init().then(() => cockpit.info.os_release?.ID === "macos");
+    return macos_promise;
+}
+
+/** @param {...string} names */
+function sysctl(...names) {
+    return cockpit.spawn(["sysctl", "-n", ...names], { err: "message" })
+            .then(output => output.split("\n"));
+}
+
+async function macos_cpu_ram_info() {
+    const [memsize, ncpu, brand, swapusage] = await sysctl("hw.memsize", "hw.ncpu",
+                                                           "machdep.cpu.brand_string", "vm.swapusage");
+    /** @type {{ memory: number, cpus: number, cpu_model: string, swap?: number }} */
+    const info = { memory: Number(memsize), cpus: Number(ncpu), cpu_model: brand };
+    // "total = 2048.00M  used = 1024.00M  free = 1024.00M  (encrypted)"
+    const swap_match = swapusage.match(/total = ([0-9.]+)M/);
+    if (swap_match)
+        info.swap = Math.round(parseFloat(swap_match[1]) * 1024 * 1024);
+    return info;
+}
+
+export const cpu_ram_info = async () => {
+    if (await is_macos())
+        return macos_cpu_ram_info();
+    return linux_cpu_ram_info();
+};
+
+const linux_cpu_ram_info = () =>
     cockpit.spawn(["cat", "/proc/meminfo", "/proc/cpuinfo"])
             .then(text => {
                 const info = { };
@@ -105,7 +138,70 @@ function parseDMIFields(text) {
     return info;
 }
 
-export function dmi_info() {
+// The same keys as dmi_info() on Linux, from system_profiler
+async function macos_dmi_info() {
+    const json = await cockpit.spawn(["system_profiler", "-json", "SPHardwareDataType"], { err: "message" });
+    const hw = JSON.parse(json).SPHardwareDataType?.[0] || {};
+    const model = hw.machine_name || "";
+    const chassis = /book/i.test(model) ? 9 : 3; // laptop or desktop
+    return {
+        sys_vendor: "Apple Inc.",
+        product_name: hw.machine_model ? `${model} (${hw.machine_model})` : model,
+        product_version: hw.model_number || "",
+        product_serial: hw.serial_number || "",
+        bios_vendor: "Apple Inc.",
+        bios_version: hw.boot_rom_version || "",
+        chassis_type: String(chassis),
+        chassis_type_str: chassis_types[chassis],
+    };
+}
+
+export async function dmi_info() {
+    if (await is_macos())
+        return macos_dmi_info();
+    return linux_dmi_info();
+}
+
+// The contents of /etc/machine-id, or the platform UUID on macOS
+export async function machine_id() {
+    if (await is_macos()) {
+        const out = await cockpit.spawn(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"], { err: "message" });
+        const match = out.match(/"IOPlatformUUID" = "([^"]+)"/);
+        return match ? match[1] : null;
+    }
+    return cockpit.file("/etc/machine-id").read();
+}
+
+// Seconds since boot
+export async function uptime() {
+    if (await is_macos()) {
+        // "{ sec = 1732000000, usec = 123456 } Mon Nov 23 19:21:49 2026"
+        const [boottime] = await sysctl("kern.boottime");
+        const match = boottime.match(/sec = (\d+)/);
+        if (!match)
+            throw new Error("cannot parse kern.boottime: " + boottime);
+        return Date.now() / 1000 - Number(match[1]);
+    }
+    const content = await cockpit.file("/proc/uptime").read();
+    return parseFloat(content.split(' ')[0]);
+}
+
+// The 1, 5 and 15 minute load averages, as strings
+export async function load_average() {
+    if (await is_macos()) {
+        // "{ 1.23 1.45 1.67 }"
+        const [loadavg] = await sysctl("vm.loadavg");
+        return loadavg.replace(/[{}]/g, "").trim().split(/\s+/)
+                .slice(0, 3);
+    }
+    // format: three load averages, then process counters; e.g.: 0.67 1.00 0.78 2/725 87151
+    const content = await cockpit.file("/proc/loadavg").read();
+    if (content === null)
+        throw new Error("/proc/loadavg does not exist");
+    return content.split(' ').slice(0, 3);
+}
+
+function linux_dmi_info() {
     // the grep often/usually exits with 2, that's okay as long as we find *some* information
     return cockpit.script("grep -r . /sys/class/dmi/id || true", null,
                           { err: "message", superuser: "try" })

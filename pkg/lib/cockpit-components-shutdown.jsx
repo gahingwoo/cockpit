@@ -138,7 +138,8 @@ export class ShutdownModal extends React.Component {
 
     onSubmit(event) {
         const Dialogs = this.context;
-        const arg = this.props.shutdown ? "--poweroff" : "--reboot";
+        // the short options also work with macOS shutdown(8); -h means poweroff for systemd
+        const arg = this.props.shutdown ? "-h" : "-r";
         if (!this.props.shutdown)
             cockpit.hint("restart");
 

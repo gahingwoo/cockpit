@@ -16,6 +16,7 @@ import { Dropdown, DropdownItem, DropdownList } from '@patternfly/react-core/dis
 import { MenuToggle, MenuToggleAction } from "@patternfly/react-core/dist/esm/components/MenuToggle";
 
 import { superuser } from "superuser";
+import { hostname1_proxy } from "hostname1.js";
 
 import { SystemInformationCard } from './overview-cards/systemInformationCard.jsx';
 import { ConfigurationCard } from './overview-cards/configurationCard.jsx';
@@ -78,10 +79,8 @@ class OverviewPage extends React.Component {
         return str || '';
     }
 
-    hostnameMonitor() {
-        this.client = cockpit.dbus('org.freedesktop.hostname1');
-        this.hostname_proxy = this.client.proxy('org.freedesktop.hostname1',
-                                                '/org/freedesktop/hostname1');
+    async hostnameMonitor() {
+        this.hostname_proxy = await hostname1_proxy();
         this.hostname_proxy.addEventListener("changed", data => {
             this.setState({ hostnameData: data.detail });
         });

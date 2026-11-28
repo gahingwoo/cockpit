@@ -40,12 +40,9 @@ export class SystemInformationCard extends React.Component {
     }
 
     getMachineId() {
-        const machine_id = cockpit.file("/etc/machine-id");
-
-        machine_id.read()
+        machine_info.machine_id()
                 .then(machineID => this.setState({ machineID }))
-                .catch(ex => console.error("Error reading machine id", ex.toString())) // not-covered: OS error
-                .finally(machine_id.close);
+                .catch(ex => console.error("Error reading machine id", ex.toString())); // not-covered: OS error
     }
 
     getDMIInfo() {
@@ -77,9 +74,8 @@ export class SystemInformationCard extends React.Component {
     }
 
     getSystemUptime() {
-        cockpit.file("/proc/uptime").read()
-                .then(content => {
-                    const uptime = parseFloat(content.split(' ')[0]);
+        machine_info.uptime()
+                .then(uptime => {
                     const bootTime = new Date().valueOf() - uptime * 1000;
                     this.setState({ systemUptime: timeformat.distanceToNow(bootTime) });
                 })
