@@ -33,14 +33,20 @@ const I_MANAGER = "org.freedesktop.systemd1.Manager";
 const I_PROPS = "org.freedesktop.DBus.Properties";
 const I_UNIT = "org.freedesktop.systemd1.Unit";
 const I_SERVICE = "org.freedesktop.systemd1.Service";
+const I_TIMER = "org.freedesktop.systemd1.Timer";
+const I_SOCKET = "org.freedesktop.systemd1.Socket";
+const I_PATH = "org.freedesktop.systemd1.Path";
 const MAX_UINT64 = 2 ** 64 - 1;
 
 /**
  * @typedef {{ label: string, path: string, program: string, arguments: string[], run_at_load: boolean,
  *             keep_alive: boolean | "conditional", disabled: boolean, loaded: boolean, pid: number | null, started: number,
- *             status: number, failed: boolean, protected: boolean }} Job
- * @typedef {{ job: Job, Id: string, Names: string[], Description: string, LoadState: string, ActiveState: string,
- *             SubState: string, UnitFileState: string, FragmentPath: string, path: string }} Unit
+ *             status: number, failed: boolean, protected: boolean, start_interval: number, calendar: string[],
+ *             next_elapse: number, listen: [string, string][], paths: [string, string][] }} Job
+ * @typedef {"service" | "timer" | "socket" | "path"} Kind
+ * @typedef {{ job: Job, kind: Kind, Id: string, Names: string[], Description: string, LoadState: string,
+ *             ActiveState: string, SubState: string, UnitFileState: string, FragmentPath: string, path: string,
+ *             Triggers: string[], TriggeredBy: string[] }} Unit
  * @typedef {(path: string, iface: string, member: string, args: any[]) => void} SignalCallback
  */
 
@@ -84,22 +90,47 @@ class MacSystemdClient {
         /** @type {Record<string, Unit>} */
         const units = {};
         for (const job of jobs) {
-            const id = job.label + ".service";
-            const failed = job.failed;
-            const unit = {
-                job,
-                Id: id,
-                Names: [id],
-                // launchd jobs have no description; systemd uses the name then
-                Description: id,
-                LoadState: "loaded",
-                ActiveState: job.pid ? "active" : (failed ? "failed" : "inactive"),
-                SubState: job.pid ? "running" : (failed ? "failed" : "dead"),
-                UnitFileState: job.disabled ? "disabled" : (job.run_at_load || job.keep_alive ? "enabled" : "static"),
-                FragmentPath: job.path,
-                path: unit_path(id),
-            };
-            units[unit.path] = unit;
+            /* What makes launchd start a job is part of the job, not units of
+             * their own.  Show them as the units that do that in systemd. */
+            /** @type {Kind[]} */
+            const triggers = [];
+            if (job.calendar.length || job.start_interval)
+                triggers.push("timer");
+            if (job.listen.length)
+                triggers.push("socket");
+            if (job.paths.length)
+                triggers.push("path");
+
+            const service = job.label + ".service";
+            const watching = job.loaded && !job.disabled;
+            // like in systemd, a service that something else starts is static
+            const service_state = job.run_at_load || job.keep_alive ? "enabled" : "static";
+            for (const kind of /** @type {Kind[]} */ (["service", ...triggers])) {
+                const id = job.label + "." + kind;
+                /** @type {[string, string]} */
+                let state;
+                if (kind === "service")
+                    state = job.pid ? ["active", "running"] : (job.failed ? ["failed", "failed"] : ["inactive", "dead"]);
+                else
+                    state = watching ? ["active", kind === "socket" ? "listening" : "waiting"] : ["inactive", "dead"];
+                const unit = {
+                    job,
+                    kind,
+                    Id: id,
+                    Names: [id],
+                    // launchd jobs have no description; systemd uses the name then
+                    Description: id,
+                    LoadState: "loaded",
+                    ActiveState: state[0],
+                    SubState: state[1],
+                    UnitFileState: job.disabled ? "disabled" : (kind === "service" ? service_state : "enabled"),
+                    FragmentPath: job.path,
+                    path: unit_path(id),
+                    Triggers: kind === "service" ? [] : [service],
+                    TriggeredBy: kind === "service" ? triggers.map(t => job.label + "." + t) : [],
+                };
+                units[unit.path] = unit;
+            }
         }
         const changed = Object.values(units).filter(u => {
             const old = this.units[u.path];
@@ -111,7 +142,8 @@ class MacSystemdClient {
 
     /** @param {string} name */
     unit_by_name(name) {
-        return Object.values(this.units).find(u => u.Id === name || u.job.label === name);
+        const units = Object.values(this.units);
+        return units.find(u => u.Id === name) || units.find(u => u.kind === "service" && u.job.label === name);
     }
 
     /** @param {Unit} unit @returns {Record<string, { t: string, v: any }>} */
@@ -160,8 +192,8 @@ class MacSystemdClient {
             Before: variant("as", strv),
             After: variant("as", strv),
             OnFailure: variant("as", strv),
-            Triggers: variant("as", strv),
-            TriggeredBy: variant("as", strv),
+            Triggers: variant("as", unit.Triggers),
+            TriggeredBy: variant("as", unit.TriggeredBy),
             PropagatesReloadTo: variant("as", strv),
             ReloadPropagatedFrom: variant("as", strv),
             JoinsNamespaceOf: variant("as", strv),
@@ -177,6 +209,34 @@ class MacSystemdClient {
             ExecMainStatus: variant("i", unit.job.status),
             Result: variant("s", unit.ActiveState === "failed" ? "exit-code" : "success"),
         };
+    }
+
+    /** @param {Unit} unit @returns {Record<string, { t: string, v: any }>} */
+    trigger_properties(unit) {
+        const job = unit.job;
+        const usec = (/** @type {number} */ seconds) => seconds * 1000000;
+        switch (unit.kind) {
+        case "timer":
+            return {
+                Unit: variant("s", job.label + ".service"),
+                TimersCalendar: variant("a(sst)", job.calendar.map(spec => ["OnCalendar", spec, usec(job.next_elapse)])),
+                TimersMonotonic: variant("a(stt)", job.start_interval
+                    ? [["OnUnitActiveUSec", usec(job.start_interval), 0]]
+                    : []),
+                NextElapseUSecRealtime: variant("t", usec(job.next_elapse)),
+                NextElapseUSecMonotonic: variant("t", 0),
+                // launchd doesn't say when it last started a job that isn't running
+                LastTriggerUSec: variant("t", usec(job.started)),
+                LastTriggerUSecMonotonic: variant("t", 0),
+                Result: variant("s", "success"),
+            };
+        case "socket":
+            return { Listen: variant("a(ss)", job.listen), Result: variant("s", "success") };
+        case "path":
+            return { Unit: variant("s", job.label + ".service"), Paths: variant("a(ss)", job.paths), Result: variant("s", "success") };
+        default:
+            return {};
+        }
     }
 
     /** @param {Unit} unit */
@@ -200,6 +260,15 @@ class MacSystemdClient {
         const target = `${this.domain}/${unit.job.label}`;
         const quietly = (/** @type {Promise<string>} */ promise) =>
             promise.catch(ex => console.debug("launchctl:", ex.message));
+
+        // starting and stopping a timer, socket or path unit means: watch or don't
+        if (unit.kind !== "service" && (action === "start" || action === "stop" || action === "restart")) {
+            if (action !== "start")
+                await quietly(this.launchctl(["bootout", target]));
+            if (action !== "stop")
+                await this.launchctl(["bootstrap", this.domain, unit.job.path]);
+            return;
+        }
 
         switch (action) {
         case "start":
@@ -251,9 +320,16 @@ class MacSystemdClient {
             const unit = this.units[path];
             if (!unit)
                 throw dbus_error("org.freedesktop.DBus.Error.UnknownObject", `Unknown object '${path}'.`);
-            const props = args[0] === I_SERVICE ? this.service_properties(unit) : this.unit_properties(unit);
+            /** @type {Record<string, { t: string, v: any }>} */
+            let props = {};
+            if (args[0] === I_UNIT)
+                props = this.unit_properties(unit);
+            else if (args[0] === I_SERVICE && unit.kind === "service")
+                props = this.service_properties(unit);
+            else if ([I_TIMER, I_SOCKET, I_PATH].includes(args[0]))
+                props = this.trigger_properties(unit);
             if (method === "GetAll")
-                return [args[0] === I_UNIT || args[0] === I_SERVICE ? props : {}];
+                return [props];
             if (method === "Get" && args[1] in props)
                 return [props[args[1]]];
             throw dbus_error("org.freedesktop.DBus.Error.UnknownProperty", `Unknown property ${args[1]}`);

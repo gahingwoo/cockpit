@@ -5,6 +5,7 @@
 # A job comes from its plist; `launchctl list` says whether it runs, and
 # `launchctl print-disabled` whether it is disabled.  Only reads.
 
+import datetime
 import json
 import os
 import plistlib
@@ -65,6 +66,69 @@ def has_failed(job):
     return -status in CRASH_SIGNALS or (job['keep_alive'] is True and status != 0)
 
 
+WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+
+def calendar_entries(value):
+    """StartCalendarInterval is a dict, or a list of them; missing keys match anything"""
+    entries = value if isinstance(value, list) else [value]
+    return [{k: v for k, v in e.items() if k in ('Month', 'Day', 'Weekday', 'Hour', 'Minute') and isinstance(v, int)}
+            for e in entries if isinstance(e, dict)]
+
+
+def on_calendar(entry):
+    """An entry in the syntax of systemd's OnCalendar="""
+    def field(key, width=2):
+        return str(entry[key]).zfill(width) if key in entry else '*'
+    weekday = WEEKDAYS[entry['Weekday']] + ' ' if 0 <= entry.get('Weekday', -1) <= 7 else ''
+    return f'{weekday}*-{field("Month")}-{field("Day")} {field("Hour")}:{field("Minute")}:00'
+
+
+def next_elapse(entries, now):
+    """When launchd starts the job next, in seconds since the epoch.  Like
+    cron, if both Day and Weekday are given, either one matches."""
+    start = now.replace(second=0, microsecond=0) + datetime.timedelta(minutes=1)
+    best = None
+    for entry in entries:
+        for days in range(400):
+            day = (start + datetime.timedelta(days=days)).date()
+            if 'Month' in entry and day.month != entry['Month']:
+                continue
+            day_ok = 'Day' in entry and day.day == entry['Day']
+            weekday_ok = 'Weekday' in entry and (day.isoweekday() % 7) == entry['Weekday'] % 7
+            if ('Day' in entry or 'Weekday' in entry) and not (day_ok or weekday_ok):
+                continue
+            hours = [entry['Hour']] if 'Hour' in entry else range(24)
+            minutes = [entry['Minute']] if 'Minute' in entry else range(60)
+            found = next((when for h in hours for m in minutes
+                          if (when := datetime.datetime.combine(day, datetime.time(h % 24, m % 60))) >= start), None)
+            if found:
+                best = min(best or found, found)
+                break
+    return int(best.timestamp()) if best else 0
+
+
+PATH_KEYS = (('WatchPaths', 'PathChanged'), ('QueueDirectories', 'DirectoryNotEmpty'))
+SOCK_TYPES = {'stream': 'Stream', 'dgram': 'Datagram', 'seqpacket': 'SequentialPacket'}
+
+
+def listen(sockets):
+    """The Sockets of a job as systemd's Listen: (type, address)"""
+    result = []
+    for value in sockets.values() if isinstance(sockets, dict) else []:
+        for sock in value if isinstance(value, list) else [value]:
+            if not isinstance(sock, dict):
+                continue
+            kind = SOCK_TYPES.get(str(sock.get('SockType', 'stream')).lower(), 'Stream')
+            if 'SockPathName' in sock:
+                result.append((kind, str(sock['SockPathName'])))
+            elif 'SockServiceName' in sock:
+                result.append((kind, f"{sock.get('SockNodeName', '*')}:{sock['SockServiceName']}"))
+    return result
+
+
+# launchd's calendar is in local time
+now = datetime.datetime.now(datetime.timezone.utc).astimezone().replace(tzinfo=None)
 disabled = {}
 for match in re.finditer(r'"([^"]+)" => (enabled|disabled|true|false)', run('launchctl', 'print-disabled', domain)):
     disabled[match.group(1)] = match.group(2) in ('disabled', 'true')
@@ -104,7 +168,17 @@ for directory in dirs:
             'started': started.get(running.get(label, {}).get('pid') or 0, 0),
             'status': running.get(label, {}).get('status', 0),
             'protected': sip and path.startswith('/System/'),
+            # what makes launchd start the job, like systemd's timer, socket and path units
+            'start_interval': plist.get('StartInterval') if isinstance(plist.get('StartInterval'), int) else 0,
+            'calendar': [],
+            'next_elapse': 0,
+            'listen': listen(plist.get('Sockets')),
+            'paths': [(kind, p) for key, kind in PATH_KEYS for p in plist.get(key) or [] if isinstance(p, str)],
         }
+        if 'StartCalendarInterval' in plist:
+            entries = calendar_entries(plist['StartCalendarInterval'])
+            job['calendar'] = [on_calendar(e) for e in entries]
+            job['next_elapse'] = next_elapse(entries, now)
         job['failed'] = has_failed(job)
 
 print(json.dumps({'domain': domain, 'jobs': list(jobs.values())}))
