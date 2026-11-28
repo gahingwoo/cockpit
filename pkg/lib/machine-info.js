@@ -268,9 +268,41 @@ function parseUdevDB(text) {
     return info;
 }
 
-export function udev_info() {
-    return cockpit.spawn(["udevadm", "info", "--export-db"], { err: "message" })
-            .then(output => parseUdevDB(output));
+// On macOS, describe the GPU and any PCI devices the way udev would
+async function macos_udev_info() {
+    const json = await cockpit.spawn(["system_profiler", "-json", "SPDisplaysDataType", "SPPCIDataType"],
+                                     { err: "message" });
+    const data = JSON.parse(json);
+    /** @type {Record<string, Record<string, string>>} */
+    const db = {};
+    const vendor = (/** @type {string | undefined} */ v) => (v || "").replace(/^sppci_vendor_/, "");
+    (data.SPDisplaysDataType || []).forEach((/** @type {any} */ gpu, /** @type {number} */ i) => {
+        const cores = gpu.sppci_cores ? cockpit.format(_("$0 GPU cores"), gpu.sppci_cores) : "";
+        db[`/macos/gpu${i}`] = {
+            SUBSYSTEM: "pci",
+            PCI_SLOT_NAME: gpu.sppci_bus === "spdisplays_builtin" ? _("Built-in") : (gpu.sppci_slot_name || ""),
+            ID_PCI_CLASS_FROM_DATABASE: _("Display controller"),
+            ID_VENDOR_FROM_DATABASE: vendor(gpu.spdisplays_vendor),
+            ID_MODEL_FROM_DATABASE: [gpu.sppci_model || gpu._name, cores].filter(Boolean).join(", "),
+        };
+    });
+    (data.SPPCIDataType || []).forEach((/** @type {any} */ dev, /** @type {number} */ i) => {
+        db[`/macos/pci${i}`] = {
+            SUBSYSTEM: "pci",
+            PCI_SLOT_NAME: dev.sppci_slot_name || "",
+            ID_PCI_CLASS_FROM_DATABASE: dev.sppci_device_type || "",
+            ID_VENDOR_FROM_DATABASE: vendor(dev.sppci_vendor_id || dev["sppci_vendor-id"]),
+            ID_MODEL_FROM_DATABASE: dev._name || dev.sppci_name || "",
+        };
+    });
+    return db;
+}
+
+export async function udev_info() {
+    if (await is_macos())
+        return macos_udev_info();
+    const output = await cockpit.spawn(["udevadm", "info", "--export-db"], { err: "message" });
+    return parseUdevDB(output);
 }
 
 const memoryRE = /^([ \w]+): (.*)/;
@@ -338,7 +370,27 @@ function processMemory(info) {
     return memoryArray;
 }
 
-export function memory_info() {
-    return cockpit.spawn(["dmidecode", "-t", "memory"], { environ: ["LC_ALL=C"], err: "message", superuser: "try" })
-            .then(output => parseMemoryInfo(output));
+// On macOS, Apple silicon reports one unified memory; Intel Macs a list of DIMMs
+async function macos_memory_info() {
+    const json = await cockpit.spawn(["system_profiler", "-json", "SPMemoryDataType"], { err: "message" });
+    const items = JSON.parse(json).SPMemoryDataType || [];
+    const unknown = _("Unknown");
+    const dimms = items.flatMap((/** @type {any} */ item) => item._items || [item]);
+    return dimms.map((/** @type {any} */ dimm) => ({
+        locator: dimm._items ? dimm._name : (dimm._name || _("Built-in")),
+        technology: dimm.dimm_manufacturer || unknown,
+        type: dimm.dimm_type || unknown,
+        size: (dimm.dimm_size || dimm.SPMemoryDataType || unknown).replace(/ GB$/, " GiB"),
+        state: dimm.dimm_status === "empty" ? _("Absent") : _("Present"),
+        rank: unknown,
+        speed: dimm.dimm_speed || unknown,
+    }));
+}
+
+export async function memory_info() {
+    if (await is_macos())
+        return macos_memory_info();
+    const output = await cockpit.spawn(["dmidecode", "-t", "memory"],
+                                       { environ: ["LC_ALL=C"], err: "message", superuser: "try" });
+    return parseMemoryInfo(output);
 }
