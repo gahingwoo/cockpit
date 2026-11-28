@@ -528,7 +528,8 @@ export class ServiceDetails extends React.Component {
                             <OnRunningIcon className="status-icon" />
                         </Icon>
                         <span className="status">{ _("Running") }</span>
-                        <span className="side-note font-xs">{ _("Active since ") + timeformat.dateTime(this.props.unit.ActiveEnterTimestamp / 1000) }</span>
+                        { this.props.unit.ActiveEnterTimestamp > 0 &&
+                            <span className="side-note font-xs">{ _("Active since ") + timeformat.dateTime(this.props.unit.ActiveEnterTimestamp / 1000) }</span> }
                     </div>
                 );
             } else {
