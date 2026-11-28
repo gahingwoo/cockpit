@@ -23,10 +23,13 @@ import { AccountDetails, AccountNotFound } from "./account-details.js";
 
 import "./users.scss";
 import { fsinfo } from 'cockpit/fsinfo';
+import { is_macos } from "machine-info.js";
+import * as python from "python.js";
+import macos_accounts_py from "./macos-accounts.py";
 
 superuser.reload_page_on_change();
 
-export const admins = ['sudo', 'root', 'wheel'];
+export const admins = ['sudo', 'root', 'wheel', 'admin'];
 const sortGroups = groups => {
     return groups.sort((a, b) => {
         if (a.isAdmin && !b.isAdmin)
@@ -37,11 +40,25 @@ const sortGroups = groups => {
     });
 };
 
+/* On macOS, most accounts are in Directory Services, not in /etc/passwd */
+async function getMacOSAccounts() {
+    const data = JSON.parse(await python.spawn(macos_accounts_py, [], { err: "message" }));
+    return {
+        accounts: etc_passwd_syntax.parse(data.passwd),
+        groups: etc_group_syntax.parse(data.group),
+        details: data.details,
+    };
+}
+
 function AccountsPage() {
     const [isGroupsExpanded, setIsGroupsExpanded] = useState(false);
     const { path } = usePageLocation();
-    const accounts = useFile("/etc/passwd", { syntax: etc_passwd_syntax });
-    const groups = useFile("/etc/group", { syntax: etc_group_syntax });
+    const [macos, setMacOS] = useState(null);
+    const file_accounts = useFile("/etc/passwd", { syntax: etc_passwd_syntax });
+    const file_groups = useFile("/etc/group", { syntax: etc_group_syntax });
+    const [directory, setDirectory] = useState(null);
+    const accounts = macos === false ? file_accounts : directory?.accounts;
+    const groups = macos === false ? file_groups : directory?.groups;
     const shells = useFile("/etc/shells", { syntax: etc_shells_syntax });
     const current_user_info = useLoggedInUser();
 
@@ -54,6 +71,18 @@ function AccountsPage() {
     const [details, setDetails] = useState(null);
 
     useInit(async () => {
+        if (await is_macos()) {
+            setMacOS(true);
+            const update = () => getMacOSAccounts()
+                    .then(data => { setDirectory(data); setDetails(data.details) })
+                    .catch(ex => console.warn("Failed to read the accounts:", ex.toString()));
+            update();
+            // there is no file to watch; look again when the page is shown
+            cockpit.addEventListener("visibilitychange", () => { if (!cockpit.hidden) update(); });
+            return [];
+        }
+        setMacOS(false);
+
         const logind_client = cockpit.dbus("org.freedesktop.login1");
 
         const debouncedGetLoginDetails = debounce(100, () => {

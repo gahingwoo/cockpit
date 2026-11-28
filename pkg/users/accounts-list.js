@@ -438,9 +438,9 @@ const AccountsList = ({ accounts, current_user, groups, min_uid, max_uid, shells
 
 export const AccountsMain = ({ accountsInfo, current_user, groups, isGroupsExpanded, setIsGroupsExpanded, min_gid, max_gid, min_uid, max_uid, shells }) => {
     const accounts = mapGroupsToAccount(accountsInfo, groups).filter(account => {
-        if ((account.uid < 1000 && account.uid !== 0) ||
+        if ((account.uid < min_uid && account.uid !== 0) ||
                  account.shell.match(/^(\/usr)?\/sbin\/nologin/) ||
-                 account.shell === '/bin/false')
+                 account.shell.match(/^(\/usr)?\/bin\/false$/))
             return false;
         return true;
     });

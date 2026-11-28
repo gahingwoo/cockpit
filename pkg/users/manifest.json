@@ -1,5 +1,5 @@
 {
-    "conditions": [{"any": [{"path-exists": "/usr/sbin/useradd"}, {"path-exists": "/sbin/useradd"}]}],
+    "conditions": [{"any": [{"path-exists": "/usr/sbin/useradd"}, {"path-exists": "/sbin/useradd"}, {"path-exists": "/usr/bin/dscl"}]}],
 
     "menu": {
         "index": {
