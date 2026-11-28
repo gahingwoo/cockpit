@@ -3,6 +3,7 @@ import cockpit from "cockpit";
 import { import_Manifests } from "../manifests";
 import { validate } from "import-json";
 import { host_superuser_storage_key } from "superuser-dialogs";
+import { hostname1_proxy } from "hostname1.js";
 
 import ssh_add_key_sh from "../../lib/ssh-add-key.sh";
 
@@ -618,13 +619,13 @@ function Loader(machines, session_only) {
 
         function request_hostname() {
             if (!machine.static_hostname) {
-                const proxy = cockpit.dbus("org.freedesktop.hostname1",
-                                           { host: machine.connection_string }).proxy();
-                proxies[host] = proxy;
-                proxy.wait(function() {
-                    proxies_listeners_changed[host] = () => updated(null, null, host);
-                    proxy.addEventListener("changed", proxies_listeners_changed[host]);
-                    updated(null, null, host);
+                hostname1_proxy({ host: machine.connection_string }).then(proxy => {
+                    proxies[host] = proxy;
+                    proxy.wait(function() {
+                        proxies_listeners_changed[host] = () => updated(null, null, host);
+                        proxy.addEventListener("changed", proxies_listeners_changed[host]);
+                        updated(null, null, host);
+                    });
                 });
             }
         }
