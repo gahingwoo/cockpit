@@ -87,7 +87,8 @@ class MacSystemdClient {
                 job,
                 Id: id,
                 Names: [id],
-                Description: job.label,
+                // what runs, as launchd jobs have no description
+                Description: job.program ? job.program.split("/").pop() : job.label,
                 LoadState: "loaded",
                 ActiveState: job.pid ? "active" : (failed ? "failed" : "inactive"),
                 SubState: job.pid ? "running" : (failed ? "failed" : "dead"),
