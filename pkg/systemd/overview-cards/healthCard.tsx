@@ -16,6 +16,7 @@ import { CryptoPolicyStatus } from "./cryptoPolicies.jsx";
 
 import "./healthCard.scss";
 import { SmartOverviewStatus } from './smart-status.jsx';
+import { MacSecurityStatus } from './macosStatus.jsx';
 
 const _ = cockpit.gettext;
 
@@ -30,6 +31,7 @@ export const HealthCard = () =>
                 <ShutDownStatus />
                 <UncleanShutdownStatus />
                 <SmartOverviewStatus />
+                <MacSecurityStatus />
                 <LastLogin />
             </ul>
         </CardBody>
