@@ -33,6 +33,8 @@ import { WithDialogs } from "dialogs.jsx";
 
 import s_bus from "./busnames.js";
 import "./services.scss";
+import { systemd1_client } from "systemd1.js";
+import { timedate1_client } from "timedate1.js";
 
 const _ = cockpit.gettext;
 
@@ -41,11 +43,11 @@ const _ = cockpit.gettext;
 //
 superuser.reload_page_on_change();
 
+// launchd on macOS
 export const systemd_client = {
-    system: cockpit.dbus(s_bus.BUS_NAME, { bus: "system", superuser: "try" }),
-    user: cockpit.dbus(s_bus.BUS_NAME, { bus: "session" }),
+    system: systemd1_client({ bus: "system", superuser: "try" }),
+    user: systemd1_client({ bus: "session" }),
 };
-const timedate_client = cockpit.dbus('org.freedesktop.timedate1');
 export let clock_realtime_now = 0; // ms since epoch; call updateTime() before using
 let monotonic_timer_base = null; // µs
 
@@ -373,11 +375,13 @@ class ServicesPageBody extends React.Component {
         addEventListener('storage', this.loadPinnedUnits);
         this.loadPinnedUnits();
 
-        this.timedated_subscription = timedate_client.subscribe({
-            path_namespace: "/org/freedesktop/timedate1",
-            interface: s_bus.I_PROPS,
-            member: "PropertiesChanged"
-        }, updateTime);
+        timedate1_client().then(client => {
+            this.timedated_subscription = client.subscribe({
+                path_namespace: "/org/freedesktop/timedate1",
+                interface: s_bus.I_PROPS,
+                member: "PropertiesChanged"
+            }, updateTime);
+        });
         updateTime();
     }
 

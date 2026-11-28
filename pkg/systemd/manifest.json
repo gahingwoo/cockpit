@@ -32,7 +32,7 @@
         "services": {
             "label": "Services",
             "order": 100,
-            "conditions": [{"any": [{"path-exists": "/usr/bin/systemctl"}, {"path-exists": "/bin/systemctl"}]}],
+            "conditions": [{"any": [{"path-exists": "/usr/bin/systemctl"}, {"path-exists": "/bin/systemctl"}, {"path-exists": "/bin/launchctl"}]}],
             "docs": [
                 {
                     "label": "Managing services",
