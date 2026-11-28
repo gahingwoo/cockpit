@@ -19,7 +19,9 @@ import { is_macos } from "./machine-info.js";
 
 /* Whether HOST (or the current host, if none) runs macOS.  For other hosts
  * we can't use cockpit.info, so ask them. */
+/** @type {Record<string, Promise<boolean>>} */
 const macos_hosts = {};
+/** @param {string | undefined} host */
 function host_is_macos(host) {
     if (!host)
         return is_macos();
@@ -30,6 +32,7 @@ function host_is_macos(host) {
 }
 
 class MacHostnameProxy {
+    /** @param {cockpit.JsonObject} options */
     constructor(options) {
         this.options = options;
         this.valid = false;
@@ -38,8 +41,11 @@ class MacHostnameProxy {
         this.ready = this.refresh();
     }
 
+    /** @param {string[]} argv
+     * @param {cockpit.JsonObject} options */
     spawn(argv, options) {
-        return cockpit.spawn(argv, { host: this.options.host, ...options });
+        const host = /** @type {string | undefined} */ (this.options.host);
+        return cockpit.spawn(argv, { ...(host ? { host } : {}), ...options });
     }
 
     async scutil_get(key) {
@@ -106,7 +112,7 @@ class MacHostnameProxy {
     }
 }
 
-/* Returns a promise for the proxy.  OPTIONS are passed to cockpit.dbus(),
+/** Returns a promise for the proxy.  OPTIONS are passed to cockpit.dbus(),
  * and can name another HOST.
  *
  * @param {cockpit.JsonObject} [options]
