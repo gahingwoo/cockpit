@@ -63,6 +63,9 @@ export interface Update {
     name: string
     version: string
     arch: string
+    // Where the update comes from, for package managers which have more than
+    // one source of updates, like the system and Homebrew on macOS
+    origin?: string
 }
 
 export interface UpdateDetail extends Update {

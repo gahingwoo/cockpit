@@ -21,6 +21,8 @@ import {
     UpdateProgressHandlers, UpdateProgressType,
 } from './packagemanager-abstract';
 
+const _ = cockpit.gettext;
+
 // Refreshing is an explicit step: don't let every brew command fetch the index
 const BREW_ENV = ["HOMEBREW_NO_AUTO_UPDATE=1", "HOMEBREW_NO_ENV_HINTS=1", "HOMEBREW_NO_ANALYTICS=1"];
 
@@ -119,6 +121,7 @@ export class MacOSManager implements PackageManager {
         const updates: UpdateDetail[] = system.map(u => ({
             id: "macos:" + u.label,
             name: u.title,
+            origin: _("macOS"),
             version: u.version,
             arch: "",
             severity: u.recommended ? Severity.IMPORTANT : Severity.NONE,
@@ -144,6 +147,7 @@ export class MacOSManager implements PackageManager {
                 updates.push({
                     id: `brew-${kind}:${pkg.name}`,
                     name: pkg.name,
+                    origin: _("Homebrew"),
                     version: pkg.current_version,
                     arch: "",
                     severity: Severity.NONE,

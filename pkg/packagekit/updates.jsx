@@ -81,6 +81,7 @@ const UPDATES = {
     SECURITY: 1,
     KPATCHES: 2,
     SELECTED: 3,
+    ORIGIN: 4,
 };
 
 /**
@@ -93,6 +94,7 @@ const SUPPORTED_PARTIAL_UPDATE_BACKEND = [
     "dnf",
     "dnf5",
     "zypp",
+    "macos",
 ];
 
 export function is_partial_updates_supported(backend) {
@@ -1080,17 +1082,44 @@ class CardsPage extends React.Component {
         }
 
         if (this.props.state === "available") { // automatic updates are not tracked by PackageKit, hide history when they are enabled
+            const actions = (<div className="pk-updates--header--actions">
+                <WebConsoleRestartWarn updates={this.props.updates} />
+                {this.props.applyKpatches}
+                {this.props.applySecurity}
+                {this.props.applySelected}
+            </div>);
+
+            // updates from more than one origin (like macOS and Homebrew): a
+            // section for each, which can also be installed on its own
+            const origins = [...new Set(this.props.updates.map((/** @type {UpdateDetail} */ u) => u.origin))];
+            let body = <UpdatesList updates={this.props.updates} partialUpdates={this.props.partialUpdates} />;
+            if (origins.length > 1) {
+                body = <>{origins.map((origin, i) => {
+                    const updates = this.props.updates.filter((/** @type {UpdateDetail} */ u) => u.origin === origin);
+                    const name = origin || _("Other");
+                    return (
+                        <section key={name} className="pk-updates--origin" aria-label={name}>
+                            <Flex className="pk-updates--origin-header"
+                                  justifyContent={{ default: 'justifyContentSpaceBetween' }}
+                                  alignItems={{ default: 'alignItemsCenter' }}>
+                                <h3>{cockpit.format("$0 ($1)", name, updates.length)}</h3>
+                                <Button variant="secondary" size="sm" id={"install-origin-" + i}
+                                        onClick={() => this.props.applyOrigin(origin)}>
+                                    {cockpit.format(_("Install $0 updates"), name)}
+                                </Button>
+                            </Flex>
+                            <UpdatesList updates={updates} partialUpdates={this.props.partialUpdates} />
+                        </section>
+                    );
+                })}</>;
+            }
+
             cardContents.push({
                 id: "available-updates",
                 title: _("Available updates"),
-                actions: (<div className="pk-updates--header--actions">
-                    <WebConsoleRestartWarn updates={this.props.updates} />
-                    {this.props.applyKpatches}
-                    {this.props.applySecurity}
-                    {this.props.applySelected}
-                </div>),
+                actions,
                 containsList: true,
-                body: <UpdatesList updates={this.props.updates} partialUpdates={this.props.partialUpdates} />
+                body
             });
         }
 
@@ -1441,8 +1470,9 @@ class OsUpdates extends React.Component {
 
     /**
      * @param {SelectedState=} selected
+     * @param {string=} origin
      */
-    applyUpdates(type, selected) {
+    applyUpdates(type, selected, origin) {
         let updates = [...this.state.updates];
         if (type === UPDATES.SECURITY)
             updates = updates.filter(update => update.severity === Severity.CRITICAL);
@@ -1452,6 +1482,8 @@ class OsUpdates extends React.Component {
         if (type === UPDATES.SELECTED && selected) {
             updates = calculateSelected(updates, selected);
         }
+        if (type === UPDATES.ORIGIN)
+            updates = updates.filter(update => update.origin === origin);
 
         this.setState({ state: "applying", applyTransactionProps: {}, applyActions: [] });
 
@@ -1568,6 +1600,7 @@ class OsUpdates extends React.Component {
                                        applySecurity={applySecurity}
                                        applySelected={applySelected}
                                        applyKpatches={applyKpatches}
+                                       applyOrigin={(/** @type {string} */ origin) => this.applyUpdates(UPDATES.ORIGIN, undefined, origin)}
                                        highestSeverity={highest_severity}
                                        onValueChanged={this.onValueChanged}
                                        backend={this.backend}

@@ -262,3 +262,18 @@ div.changelog {
 .ct-info-circle {
   color: var(--pf-t--global--icon--color--status--info--default);
 }
+
+// Updates from different origins (like macOS and Homebrew)
+.pk-updates--origin + .pk-updates--origin {
+  margin-block-start: var(--pf-t--global--spacer--lg);
+}
+
+.pk-updates--origin-header {
+  padding-inline: var(--pf-t--global--spacer--lg);
+  padding-block: var(--pf-t--global--spacer--sm);
+
+  > h3 {
+    font-size: var(--pf-t--global--font--size--md);
+    font-weight: var(--pf-t--global--font--weight--heading--default);
+  }
+}
