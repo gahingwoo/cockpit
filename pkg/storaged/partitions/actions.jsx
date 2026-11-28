@@ -5,11 +5,15 @@
 
 import cockpit from "cockpit";
 
+import client from "../client";
 import { format_disk } from "./format-disk-dialog.jsx";
 
 const _ = cockpit.gettext;
 
 export function partitionable_block_actions(block, tag) {
+    if (client.macos)
+        return []; // no new partition tables on macOS yet
+
     const excuse = block.ReadOnly ? _("Device is read-only") : null;
 
     return [

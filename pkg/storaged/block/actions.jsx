@@ -11,6 +11,9 @@ import { format_dialog } from "./format-dialog.jsx";
 const _ = cockpit.gettext;
 
 export function std_format_action(backing_block, content_block) {
+    if (client.macos)
+        return null; // nothing can be formatted on macOS yet
+
     const excuse = backing_block.ReadOnly ? _("Device is read-only") : null;
 
     return {

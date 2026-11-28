@@ -1495,7 +1495,8 @@ function init_client(manager, callback) {
 
 client.init = async function init_storaged(callback) {
     // macOS has no UDisks2, but the bridge offers the same objects on its internal bus
-    const udisks = await is_macos()
+    client.macos = await is_macos();
+    const udisks = client.macos
         ? cockpit.dbus(null, { bus: "internal", superuser: "try" })
         : cockpit.dbus("org.freedesktop.UDisks2", { superuser: "try" });
     const udisks_manager = udisks.proxy("org.freedesktop.UDisks2.Manager",

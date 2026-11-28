@@ -64,6 +64,21 @@ const MountPointUsageBar = ({ mount_point, block, short }) => {
         return fmt_size(block.Size);
 };
 
+/* macOS mounts filesystems where it wants them, without fstab: in /Volumes.
+ * Only those on external disks can be mounted and unmounted here; the
+ * system needs the ones on its internal disk.  Like in the Finder, that
+ * doesn't need administrative access. */
+function macos_filesystem_actions(content_block) {
+    const block_fsys = content_block && client.blocks_fsys[content_block.path];
+    if (!block_fsys || content_block.HintSystem)
+        return [];
+    return [
+        block_fsys.MountPoints.length > 0
+            ? { title: _("Unmount"), action: () => block_fsys.Unmount({}), unprivileged: true }
+            : { title: _("Mount"), action: () => block_fsys.Mount({}), unprivileged: true },
+    ];
+}
+
 export function make_filesystem_card(next, backing_block, content_block, fstab_config) {
     const [, mount_point] = fstab_config;
     const mismount_warning = check_mismounted_fsys(backing_block, content_block, fstab_config);
@@ -81,7 +96,7 @@ export function make_filesystem_card(next, backing_block, content_block, fstab_c
         has_warning: !!mismount_warning,
         component: FilesystemCard,
         props: { backing_block, content_block, fstab_config, mismount_warning },
-        actions: [
+        actions: client.macos ? macos_filesystem_actions(content_block) : [
             client.in_anaconda_mode() &&
                 { title: _("Edit mount point"), action: () => edit_mount_point(content_block || backing_block) },
             content_block && mounted

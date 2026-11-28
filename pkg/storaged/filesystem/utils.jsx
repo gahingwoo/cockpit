@@ -178,7 +178,8 @@ export const MountPoint = ({ fstab_config, forced_options, backing_block, conten
             extra_text = _("The filesystem has no assigned mount point.");
     } else {
         if (!is_filesystem_mounted) {
-            if (!old_dir)
+            // macOS has no fstab: its filesystems are mounted in /Volumes when needed
+            if (!old_dir && !client.macos)
                 extra_text = _("The filesystem has no permanent mount point.");
             else
                 extra_text = _("The filesystem is not mounted.");

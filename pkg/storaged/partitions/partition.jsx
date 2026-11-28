@@ -81,7 +81,8 @@ export function make_partition_card(next, block) {
         has_warning: !!unused_space_warning,
         component: PartitionCard,
         props: { block, unused_space_warning, resize_info: info },
-        actions: [
+        // macOS: partitions can't be changed here
+        actions: client.macos ? [] : [
             (!unused_space &&
              {
                  title: _("Shrink"),

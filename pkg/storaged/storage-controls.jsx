@@ -32,12 +32,15 @@ const _ = cockpit.gettext;
  *
  * - excuse:  If set, the button/link is disabled and will show the
  *            excuse in a tooltip.
+ *
+ * - unprivileged: If set, the control is there even without administrative
+ *            access, for things that don't need it.
  */
 
 class StorageControl extends React.Component {
     render() {
         const excuse = this.props.excuse;
-        if (!client.superuser.allowed)
+        if (!client.superuser.allowed && !this.props.unprivileged)
             return <div />;
 
         if (excuse) {
@@ -97,10 +100,10 @@ function checked(callback, setSpinning, excuse) {
     };
 }
 
-export const StorageButton = ({ id, kind, excuse, onClick, children, ariaLabel, spinner }) => {
+export const StorageButton = ({ id, kind, excuse, onClick, children, ariaLabel, spinner, unprivileged }) => {
     const [spinning, setSpinning] = useState(false);
 
-    return <StorageControl excuse={excuse}
+    return <StorageControl excuse={excuse} unprivileged={unprivileged}
                            content={excuse => (
                                <Button id={id}
                                        aria-label={ariaLabel}

@@ -381,7 +381,7 @@ export const Actions = ({ actions, onlyMenu }) => {
             buttons.push(
                 <StorageButton key={action.title} onClick={() => action.action(false)}
                                kind={action.danger ? "danger" : null} excuse={action.excuse}
-                               spinner={action.spinner}>
+                               spinner={action.spinner} unprivileged={action.unprivileged}>
                     {action.title}
                 </StorageButton>);
     }

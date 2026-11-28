@@ -67,7 +67,13 @@ export function make_drive_page(parent, drive) {
         job_path: drive.path,
         component: DriveCard,
         props: { drive },
-        actions: block.Size > 0 ? partitionable_block_actions(block) : [],
+        actions: [
+            ...(block.Size > 0 ? partitionable_block_actions(block) : []),
+            // on macOS, so that it can be unplugged
+            (client.macos && drive.CanPowerOff)
+                ? { title: _("Eject"), action: () => drive.PowerOff({}), unprivileged: true }
+                : null,
+        ],
     });
 
     let smart_info, drive_type;
