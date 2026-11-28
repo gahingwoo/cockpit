@@ -7,6 +7,8 @@ import cockpit from 'cockpit';
 import * as service from 'service';
 import { debounce } from 'throttle-debounce';
 import * as utils from './utils.js';
+import { is_macos } from 'machine-info.js';
+import { init_macos } from './firewall-macos.js';
 
 const firewall = {
     owner: undefined,
@@ -24,16 +26,16 @@ const firewall = {
         'dmz', 'work', 'home', 'internal', 'trusted'],
     defaultZone: null,
     availableInterfaces: [],
-    ready: false
+    ready: false,
+    /* on macOS, the application firewall instead of zones */
+    /** @type {import('./firewall-macos').MacOSFirewallState | undefined} */
+    macos: undefined,
 };
 
 cockpit.event_target(firewall);
 
-utils.list_interfaces().then(interfaces => {
-    firewall.availableInterfaces = interfaces;
-});
-
-const firewalld_service = service.proxy('firewalld');
+/** @type {any} */
+let firewalld_service = null;
 let firewalld_dbus = null;
 
 function debug() {
@@ -180,21 +182,23 @@ function initFirewalldDbus(owner) {
             .then(() => firewall.debouncedEvent('changed'));
 }
 
-firewalld_service.addEventListener('changed', () => {
-    const installed = !!firewalld_service.exists;
-    const is_running = firewalld_service.state === 'running';
+function watch_firewalld_service() {
+    firewalld_service.addEventListener('changed', () => {
+        const installed = !!firewalld_service.exists;
+        const is_running = firewalld_service.state === 'running';
 
-    // we get lots of these events, for internal property changes; filter interesting changes
-    if (is_running === firewalld_service.prev_running && firewall.installed === installed)
-        return;
-    firewall.installed = installed;
-    firewalld_service.prev_running = is_running;
+        // we get lots of these events, for internal property changes; filter interesting changes
+        if (is_running === firewalld_service.prev_running && firewall.installed === installed)
+            return;
+        firewall.installed = installed;
+        firewalld_service.prev_running = is_running;
 
-    debug("systemd service changed: exists", firewalld_service.exists, "state", firewalld_service.state,
-          "firewall.enabled:", JSON.stringify(firewall.enabled));
+        debug("systemd service changed: exists", firewalld_service.exists, "state", firewalld_service.state,
+              "firewall.enabled:", JSON.stringify(firewall.enabled));
 
-    firewall.dispatchEvent('changed');
-});
+        firewall.dispatchEvent('changed');
+    });
+}
 
 function getZones() {
     return firewalld_dbus.call('/org/fedoraproject/FirewallD1',
@@ -368,27 +372,39 @@ function dbus_watch_name_owner(name, owner_callback) {
             });
 }
 
-dbus_watch_name_owner('org.fedoraproject.FirewallD1', initFirewalldDbus);
+function init_firewalld() {
+    utils.list_interfaces().then(interfaces => {
+        firewall.availableInterfaces = interfaces;
+    });
 
-cockpit.spawn(['sh', '-c', 'pkcheck --action-id org.fedoraproject.FirewallD1.all --process $$ --allow-user-interaction 2>&1'], { superuser: "try" })
-        .then(() => {
-            firewall.readonly = false;
-            firewall.debouncedEvent('changed');
-            firewall.debouncedGetZones();
-        })
-        .catch(error => {
-            console.log("pkcheck failed", error);
+    firewalld_service = service.proxy('firewalld');
+    watch_firewalld_service();
 
-            // Fall back to cockpit.permissions, "pkcheck" might not be available,
-            // always allow edits by admins
-            const permission = cockpit.permission({ admin: true });
-            const update_permissions = () => {
-                firewall.readonly = !permission.allowed;
+    dbus_watch_name_owner('org.fedoraproject.FirewallD1', initFirewalldDbus);
+
+    cockpit.spawn(['sh', '-c', 'pkcheck --action-id org.fedoraproject.FirewallD1.all --process $$ --allow-user-interaction 2>&1'], { superuser: "try" })
+            .then(() => {
+                firewall.readonly = false;
                 firewall.debouncedEvent('changed');
                 firewall.debouncedGetZones();
-            };
-            permission.addEventListener("changed", update_permissions);
-        });
+            })
+            .catch(error => {
+                console.log("pkcheck failed", error);
+
+                // Fall back to cockpit.permissions, "pkcheck" might not be available,
+                // always allow edits by admins
+                const permission = cockpit.permission({ admin: true });
+                const update_permissions = () => {
+                    firewall.readonly = !permission.allowed;
+                    firewall.debouncedEvent('changed');
+                    firewall.debouncedGetZones();
+                };
+                permission.addEventListener("changed", update_permissions);
+            });
+}
+
+/* macOS has no firewalld, but an application firewall */
+is_macos().then(macos => macos ? init_macos(/** @type {any} */ (firewall)) : init_firewalld());
 
 firewall.enable = () => firewalld_service.enable().then(() => firewalld_service.start());
 firewall.disable = () => firewalld_service.disable().then(() => firewalld_service.stop());

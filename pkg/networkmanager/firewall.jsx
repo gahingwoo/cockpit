@@ -34,6 +34,7 @@ import { ListingTable } from 'cockpit-components-table.jsx';
 import { ModalError } from "cockpit-components-inline-notification.jsx";
 import { EmptyStatePanel } from "cockpit-components-empty-state.jsx";
 import { FirewallSwitch } from "./firewall-switch.jsx";
+import { MacOSFirewallSection } from "./firewall-macos-section";
 
 import { superuser } from "superuser";
 import { WithDialogs, DialogsContext } from "dialogs.jsx";
@@ -1092,13 +1093,18 @@ export class Firewall extends React.Component {
                                 {_("Firewall")}
                             </Title>
                             <FirewallSwitch firewall={firewall} />
-                            <p>{_("Incoming requests are blocked by default. Outgoing requests are not blocked.")}</p>
+                            <p>
+                                {firewall.macos
+                                    ? _("Incoming connections are allowed or blocked per application. Outgoing connections are not blocked.")
+                                    : _("Incoming requests are blocked by default. Outgoing requests are not blocked.")}
+                            </p>
                         </Flex>
-                        { enabled && !firewall.readonly && <span className="btn-group">{addZoneAction}</span> }
+                        { enabled && !firewall.readonly && !firewall.macos && <span className="btn-group">{addZoneAction}</span> }
                     </Flex>
                 </PageSection>
                 <PageSection hasBodyWrapper={false} id="zones-listing">
-                    { enabled && <Stack hasGutter>
+                    { firewall.macos && <MacOSFirewallSection firewall={/** @type {any} */ (this.state.firewall)} /> }
+                    { enabled && !firewall.macos && <Stack hasGutter>
                         {
                             zones.map(z => <ZoneSection key={z.id}
                                                         zone={z}

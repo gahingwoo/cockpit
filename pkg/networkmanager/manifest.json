@@ -1,12 +1,18 @@
 {
     "name": "network",
     "conditions": [
-        {"path-exists": "/usr/share/dbus-1/system.d/org.freedesktop.NetworkManager.conf"}
+        {"any": [
+            {"path-exists": "/usr/share/dbus-1/system.d/org.freedesktop.NetworkManager.conf"},
+            {"path-exists": "/usr/libexec/ApplicationFirewall/socketfilterfw"}
+        ]}
     ],
     "menu": {
         "index": {
             "label": "Networking",
             "order": 40,
+            "conditions": [
+                {"path-exists": "/usr/share/dbus-1/system.d/org.freedesktop.NetworkManager.conf"}
+            ],
             "docs": [
                 {
                     "label": "Managing networking bonds",
