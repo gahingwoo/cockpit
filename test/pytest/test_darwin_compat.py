@@ -19,6 +19,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # a PATH without getent, and our own tempdir for the shim
     monkeypatch.setenv('PATH', '/bin:/usr/bin')
     monkeypatch.setattr(darwin_compat, 'find_on_path', lambda name, path: None)
+    monkeypatch.setattr(darwin_compat, 'system_path', lambda path: path)
     tmpdir = tmp_path / 'tmp'
     tmpdir.mkdir()
     monkeypatch.setattr(tempfile, 'tempdir', str(tmpdir))
@@ -84,3 +85,20 @@ def test_foreign_dir_is_not_used(env: Path) -> None:
 
     darwin_compat.setup_path([])
     assert path_entries() == ['/bin', '/usr/bin']
+
+
+@pytest.mark.skipif(not os.path.exists('/usr/libexec/path_helper'), reason='macOS only')
+def test_system_path() -> None:
+    # like a login shell: /etc/paths first, and what we had is kept
+    path = darwin_compat.system_path('/nonexistent/bin')
+    entries = path.split(os.pathsep)
+    with open('/etc/paths') as file:
+        assert entries[:2] == file.read().split()[:2]
+    assert '/nonexistent/bin' in entries
+
+
+def test_system_path_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise FileNotFoundError
+    monkeypatch.setattr(darwin_compat.subprocess, 'run', fail)
+    assert darwin_compat.system_path('/a:/b') == '/a:/b'

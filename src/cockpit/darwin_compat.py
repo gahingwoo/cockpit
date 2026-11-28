@@ -17,7 +17,9 @@ the Python pwd and grp modules (which go through Open Directory).
 
 import logging
 import os
+import re
 import stat
+import subprocess
 import sys
 import tempfile
 from typing import Optional, Sequence
@@ -115,8 +117,27 @@ def install_getent(directory: str) -> None:
     os.rename(tmp, target)
 
 
+def system_path(path: str) -> str:
+    """The PATH of a login shell: path_helper(8) adds /etc/paths and
+    /etc/paths.d (where Homebrew, MacPorts and others register) to PATH.
+
+    sshd only gives us /usr/bin:/bin:/usr/sbin:/sbin, and only login shells
+    run path_helper (from /etc/zprofile), so without this the terminal and
+    the commands that pages spawn can't find anything installed there."""
+    try:
+        result = subprocess.run(['/usr/libexec/path_helper', '-s'], env={'PATH': path},
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                universal_newlines=True, check=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.debug('path_helper failed: %s', exc)
+        return path
+    match = re.search(r'^PATH="([^"]*)"', result.stdout, re.MULTILINE)
+    return match.group(1) if match and match.group(1) else path
+
+
 def setup_path(gnubin_dirs: Sequence[str] = GNUBIN_DIRS) -> None:
-    path = os.environ.get('PATH', os.defpath)
+    path = system_path(os.environ.get('PATH', os.defpath))
+    os.environ['PATH'] = path
     entries = path.split(os.pathsep)
     prepend = []
 
