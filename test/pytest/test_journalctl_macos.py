@@ -4,6 +4,7 @@
 
 import json
 import os
+import plistlib
 import signal
 import subprocess
 import sys
@@ -65,6 +66,20 @@ def test_predicate() -> None:
     # boots are handled by time; fields that macOS doesn't have match nothing
     assert 'FALSEPREDICATE' not in jm.build_predicate((0, 7), ['_BOOT_ID=abc'], None)
     assert 'FALSEPREDICATE' in jm.build_predicate((0, 7), ['_TRANSPORT=audit'], None)
+
+
+def test_predicate_launchd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Cockpit shows launchd jobs as <label>.service; their messages come from
+    # the job's program, and often have the label as their subsystem
+    with open(tmp_path / 'org.example.thingd.plist', 'wb') as file:
+        plistlib.dump({'Label': 'org.example.thingd', 'ProgramArguments': ['/usr/libexec/thingd', '-x']}, file)
+    monkeypatch.setattr(jm, 'LAUNCHD_DIRS', (str(tmp_path),))
+
+    predicate = jm.build_predicate((0, 7), ['_SYSTEMD_UNIT=org.example.thingd.service'], None)
+    assert ('(process == "org.example.thingd" OR process == "thingd" OR subsystem == "org.example.thingd")'
+            in predicate)
+    # only units are launchd jobs
+    assert 'subsystem' not in jm.build_predicate((0, 7), ['SYSLOG_IDENTIFIER=org.example.thingd'], None)
 
 
 def test_convert() -> None:

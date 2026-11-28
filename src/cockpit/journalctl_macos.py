@@ -25,6 +25,7 @@ import collections
 import datetime
 import json
 import os
+import plistlib
 import re
 import signal
 import socket
@@ -43,6 +44,11 @@ MESSAGE_TYPES = (('fault', 2), ('error', 3), ('default', 5), ('info', 6), ('debu
 PROCESS_FIELDS = {
     'SYSLOG_IDENTIFIER', '_COMM', '_SYSTEMD_UNIT', 'UNIT', 'COREDUMP_UNIT', 'USER_UNIT', '_SYSTEMD_USER_UNIT',
 }
+UNIT_FIELDS = {'_SYSTEMD_UNIT', 'UNIT', 'COREDUMP_UNIT', 'USER_UNIT', '_SYSTEMD_USER_UNIT'}
+
+# where launchd jobs come from: Cockpit shows a job as the unit <label>.service
+LAUNCHD_DIRS = ('~/Library/LaunchAgents', '/Library/LaunchAgents', '/Library/LaunchDaemons',
+                '/System/Library/LaunchAgents', '/System/Library/LaunchDaemons')
 
 # Reading the unified log is expensive for the whole system: log(1) works
 # hard, and so does anything that inspects the files it opens, like
@@ -144,6 +150,25 @@ def quote(text):
     return '"' + text.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
+def launchd_terms(label):
+    """What a launchd job's messages are logged as: the name of its program,
+    and often its label as the subsystem"""
+    if '.' not in label:
+        return set()
+    terms = {f'subsystem == {quote(label)}'}
+    for directory in LAUNCHD_DIRS:
+        try:
+            with open(os.path.join(os.path.expanduser(directory), label + '.plist'), 'rb') as file:
+                plist = plistlib.load(file)
+        except (OSError, ValueError, plistlib.InvalidFileException):
+            continue
+        program = plist.get('Program') or (plist.get('ProgramArguments') or [''])[0]
+        if isinstance(program, str) and program:
+            terms.add(f'process == {quote(os.path.basename(program))}')
+        break
+    return terms
+
+
 def build_predicate(levels, matches, grep):
     """An NSPredicate for log(1) from the priority range, journal matches
     (FIELD=VALUE, with + between alternatives) and --grep"""
@@ -163,7 +188,10 @@ def build_predicate(levels, matches, grep):
         for field, values in by_field.items():
             if field in PROCESS_FIELDS:
                 names = {re.sub(r'\.(service|scope|socket|timer)$', '', v) for v in values}
-                terms.append('(' + ' OR '.join(f'process == {quote(n)}' for n in sorted(names)) + ')')
+                alternatives = {f'process == {quote(n)}' for n in names}
+                if field in UNIT_FIELDS:
+                    alternatives.update(*(launchd_terms(n) for n in names))
+                terms.append('(' + ' OR '.join(sorted(alternatives)) + ')')
             elif field == '_PID':
                 terms.append('(' + ' OR '.join(f'processID == {int(v)}' for v in values) + ')')
             elif field in ('_BOOT_ID', 'PRIORITY'):
