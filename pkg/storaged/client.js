@@ -12,6 +12,7 @@ import * as utils from './utils.js';
 
 import * as python from "python.js";
 import { read_os_release } from "os-release.js";
+import { is_macos } from "machine-info.js";
 
 import inotify_py from "inotify.py";
 import mount_users_py from "./mount-users.py";
@@ -174,6 +175,7 @@ function init_proxies () {
     client.vdo_vols = proxies("VDOVolume");
     client.blocks_fsys_btrfs = proxies("Filesystem.BTRFS");
     client.jobs = proxies("Job");
+    client.apfs_volumes = proxies("APFS.Volume"); // only on macOS
     client.nvme_controller = proxies("NVMe.Controller");
 
     return client.storaged_client.watch({ path_namespace: "/org/freedesktop/UDisks2" });
@@ -1037,7 +1039,8 @@ function init_model(callback) {
 
     pull_time().then(() => {
         read_os_release().then(os_release => {
-            client.os_release = os_release;
+            // macOS has no /etc/os-release, but the bridge says what it is
+            client.os_release = os_release || cockpit.info.os_release;
 
             enable_features().then(() => {
                 query_fsys_info().then((fsys_info) => {
@@ -1490,8 +1493,11 @@ function init_client(manager, callback) {
     init_proxies().then(() => init_model(callback));
 }
 
-client.init = function init_storaged(callback) {
-    const udisks = cockpit.dbus("org.freedesktop.UDisks2", { superuser: "try" });
+client.init = async function init_storaged(callback) {
+    // macOS has no UDisks2, but the bridge offers the same objects on its internal bus
+    const udisks = await is_macos()
+        ? cockpit.dbus(null, { bus: "internal", superuser: "try" })
+        : cockpit.dbus("org.freedesktop.UDisks2", { superuser: "try" });
     const udisks_manager = udisks.proxy("org.freedesktop.UDisks2.Manager",
                                         "/org/freedesktop/UDisks2/Manager", { watch: true });
 

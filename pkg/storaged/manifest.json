@@ -4,7 +4,10 @@
         "cockpit": "266"
     },
     "conditions": [
-        {"path-exists": "/usr/share/dbus-1/system.d/org.freedesktop.UDisks2.conf"}
+        {"any": [
+            {"path-exists": "/usr/share/dbus-1/system.d/org.freedesktop.UDisks2.conf"},
+            {"path-exists": "/usr/sbin/diskutil"}
+        ]}
     ],
 
     "menu": {

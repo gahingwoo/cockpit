@@ -22,6 +22,7 @@ import { make_encryption_card } from "../crypto/encryption.jsx";
 import { make_btrfs_device_card } from "../btrfs/device.jsx";
 import { make_btrfs_filesystem_card } from "../btrfs/filesystem.jsx";
 import { make_btrfs_subvolume_pages } from "../btrfs/subvolume.jsx";
+import { make_apfs_container_card, make_apfs_volume_pages } from "../apfs/container.jsx";
 
 import { new_page } from "../pages.jsx";
 import { register_available_block_space } from "../utils";
@@ -46,6 +47,7 @@ export function make_block_page(parent, block, card, options) {
                       (fstab_config[2].indexOf("subvol=") >= 0 || fstab_config[2].indexOf("subvolid=") >= 0));
 
     const block_btrfs_blockdev = content_block && client.blocks_fsys_btrfs[content_block.path];
+    const is_apfs_container = content_block && content_block.IdUsage === "other" && content_block.IdType === "apfs_container";
     const single_device_volume = block_btrfs_blockdev && block_btrfs_blockdev.data.num_devices === 1;
 
     if (client.blocks_ptable[block.path]) {
@@ -100,6 +102,8 @@ export function make_block_page(parent, block, card, options) {
         } else if (block_swap ||
                    (content_block.IdUsage === "other" && content_block.IdType === "swap")) {
             card = make_swap_card(card, block, content_block);
+        } else if (is_apfs_container) {
+            card = make_apfs_container_card(card, block);
         } else if (!content_block.IdUsage) {
             if (!block.HintIgnore)
                 register_available_block_space(client, content_block);
@@ -113,6 +117,8 @@ export function make_block_page(parent, block, card, options) {
         const page = new_page(parent, card);
         if (block_btrfs_blockdev && single_device_volume)
             make_btrfs_subvolume_pages(page, block_btrfs_blockdev);
+        if (is_apfs_container)
+            make_apfs_volume_pages(page, block, make_block_page);
         return page;
     }
 }
