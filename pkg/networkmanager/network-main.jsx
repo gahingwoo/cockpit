@@ -168,7 +168,7 @@ export const NetworkPage = ({ privileged, operationInProgress, usage_monitor, pl
                             actions: <Button variant="secondary" id="networking-firewall-link"
                                         component="a"
                                         onClick={() => cockpit.jump("/network/firewall", cockpit.transport.host)}>
-                                {_("Edit rules and zones")}
+                                {firewall.macos ? _("Edit settings and applications") : _("Edit rules and zones")}
                             </Button>,
                         }}>
                             <Flex gap={{ default: 'gapMd' }} alignItems={{ default: 'alignItemsCenter' }}>
@@ -181,7 +181,11 @@ export const NetworkPage = ({ privileged, operationInProgress, usage_monitor, pl
                                     component="a"
                                     isInline
                                     onClick={() => cockpit.jump("/network/firewall", cockpit.transport.host)}>
-                                {cockpit.format(cockpit.ngettext("$0 active zone", "$0 active zones", firewall.activeZones.size), firewall.activeZones.size)}
+                                {firewall.macos
+                                    ? cockpit.format(cockpit.ngettext("$0 application", "$0 applications", firewall.macos.apps.length),
+                                                     firewall.macos.apps.length)
+                                    : cockpit.format(cockpit.ngettext("$0 active zone", "$0 active zones", firewall.activeZones.size),
+                                                     firewall.activeZones.size)}
                             </Button>
                         </CardBody>
                     </Card>}

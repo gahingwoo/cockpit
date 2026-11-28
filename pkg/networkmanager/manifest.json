@@ -3,7 +3,8 @@
     "conditions": [
         {"any": [
             {"path-exists": "/usr/share/dbus-1/system.d/org.freedesktop.NetworkManager.conf"},
-            {"path-exists": "/usr/libexec/ApplicationFirewall/socketfilterfw"}
+            {"path-exists": "/usr/libexec/ApplicationFirewall/socketfilterfw"},
+            {"path-exists": "/usr/sbin/networksetup"}
         ]}
     ],
     "menu": {
@@ -11,7 +12,10 @@
             "label": "Networking",
             "order": 40,
             "conditions": [
-                {"path-exists": "/usr/share/dbus-1/system.d/org.freedesktop.NetworkManager.conf"}
+                {"any": [
+                    {"path-exists": "/usr/share/dbus-1/system.d/org.freedesktop.NetworkManager.conf"},
+                    {"path-exists": "/usr/sbin/networksetup"}
+                ]}
             ],
             "docs": [
                 {

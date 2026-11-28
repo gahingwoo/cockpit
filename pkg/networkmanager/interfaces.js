@@ -14,6 +14,7 @@ import { v4 as uuidv4 } from 'uuid';
 import "./networking.scss";
 
 import { show_modal_dialog } from "cockpit-components-dialog.jsx";
+import { nm_client } from "./nm-macos.js";
 
 const _ = cockpit.gettext;
 
@@ -148,7 +149,7 @@ export function NetworkManagerModel() {
     const self = this;
     cockpit.event_target(self);
 
-    const client = cockpit.dbus("org.freedesktop.NetworkManager", { superuser: "try" });
+    const client = nm_client({ superuser: "try" });
     self.client = client;
 
     // set to false by default as newer API is backwards compatible
