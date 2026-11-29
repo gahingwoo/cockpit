@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 
-import React, { useState, createRef } from 'react';
+import React, { useState, useEffect, createRef } from 'react';
 
 import { Alert } from "@patternfly/react-core/dist/esm/components/Alert/index.js";
 import { Breadcrumb, BreadcrumbItem } from "@patternfly/react-core/dist/esm/components/Breadcrumb/index.js";
@@ -52,6 +52,7 @@ import { FirewalldRequest } from "cockpit-components-firewalld-request.jsx";
 import "./metrics.scss";
 import "journal.css";
 import { getPackageManager } from 'packagemanager.js';
+import { is_macos } from 'machine-info.js';
 
 const MSEC_PER_H = 3600000;
 const INTERVAL = 5000;
@@ -1977,6 +1978,9 @@ class MetricsHistory extends React.Component {
 
 export const Application = () => {
     const [firewalldRequest, setFirewalldRequest] = useState(null);
+    // macOS has no PCP, so no metrics history; null until known
+    const [macos, setMacOS] = useState(null);
+    useEffect(() => { is_macos().then(setMacOS) }, []);
 
     return (
         <WithDialogs>
@@ -1990,13 +1994,14 @@ export const Application = () => {
                         <FlexItem>
                             <Breadcrumb>
                                 <BreadcrumbItem onClick={() => cockpit.jump("/system")} className="pf-v6-c-breadcrumb__link">{_("Overview")}</BreadcrumbItem>
-                                <BreadcrumbItem isActive>{_("Metrics and history")}</BreadcrumbItem>
+                                <BreadcrumbItem isActive>{macos ? _("Metrics") : _("Metrics and history")}</BreadcrumbItem>
                             </Breadcrumb>
                         </FlexItem>
+                        { macos === false &&
                         <FlexItem align={{ default: 'alignRight' }}>
                             <PCPConfig buttonVariant="secondary"
                                              firewalldRequest={setFirewalldRequest} />
-                        </FlexItem>
+                        </FlexItem> }
                     </Flex>
                 </PageBreadcrumb>
                 { firewalldRequest &&
@@ -2004,7 +2009,7 @@ export const Application = () => {
                 <PageSection hasBodyWrapper={false}>
                     <CurrentMetrics />
                 </PageSection>
-                <MetricsHistory firewalldRequest={setFirewalldRequest} />
+                { macos === false && <MetricsHistory firewalldRequest={setFirewalldRequest} /> }
             </Page>
         </WithDialogs>);
 };

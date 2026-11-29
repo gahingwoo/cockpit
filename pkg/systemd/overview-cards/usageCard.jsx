@@ -39,6 +39,7 @@ export class UsageCard extends React.Component {
             memUsedText: " ",
             numCpu: 1, // number
             cpuUsed: 0, // percentage
+            macos: false, // no PCP, so no metrics history
         };
 
         this.onVisibilityChange = this.onVisibilityChange.bind(this);
@@ -46,6 +47,7 @@ export class UsageCard extends React.Component {
     }
 
     componentDidMount() {
+        machine_info.is_macos().then(macos => this.setState({ macos }));
         machine_info.cpu_ram_info()
                 .then(info => this.setState({
                     memTotal: info.memory,
@@ -149,7 +151,7 @@ export class UsageCard extends React.Component {
                 </CardBody>
                 <CardFooter>
                     <Button isInline variant="link" component="a" onClick={ev => { ev.preventDefault(); cockpit.jump("/metrics", cockpit.transport.host) }}>
-                        {_("View metrics and history")}
+                        {this.state.macos ? _("View metrics") : _("View metrics and history")}
                     </Button>
                 </CardFooter>
             </Card>
