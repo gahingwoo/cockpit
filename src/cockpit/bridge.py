@@ -13,6 +13,7 @@ import os
 import platform
 import pwd
 import shlex
+import shutil
 import socket
 import stat
 import subprocess
@@ -73,6 +74,11 @@ class Bridge(Router, PackagesListener):
             # macOS has no UDisks2: the storage page talks to this instead
             from . import udisks_macos
             self.internal_bus.exportees += udisks_macos.export(self.internal_bus.server.add_object)
+
+            # nor libvirt-dbus: cockpit-machines talks to this instead
+            if shutil.which('virsh'):
+                from . import libvirt_macos
+                self.internal_bus.exportees += libvirt_macos.export(self.internal_bus.server.add_object)
 
         self.peers_rule = PeersRoutingRule(self)
 
