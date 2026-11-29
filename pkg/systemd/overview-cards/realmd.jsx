@@ -25,6 +25,7 @@ import { FormHelper } from "cockpit-components-form-helper";
 import { install_dialog } from "cockpit-components-install-dialog.jsx";
 import { useDialogs } from "dialogs.jsx";
 import { getPackageManager } from 'packagemanager';
+import { is_macos } from "machine-info.js";
 
 import "./realmd.scss";
 
@@ -47,8 +48,13 @@ export class RealmdClient {
         this.callSerial = 1;
 
         cockpit.event_target(this);
-        this.initProxy();
-        superuser.addEventListener("changed", () => this.initProxy());
+        // macOS has no realmd, and no system bus to talk to it
+        is_macos().then(macos => {
+            if (macos)
+                return;
+            this.initProxy();
+            superuser.addEventListener("changed", () => this.initProxy());
+        });
     }
 
     onClose(ev, options) {

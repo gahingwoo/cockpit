@@ -11,6 +11,7 @@ import { Button } from "@patternfly/react-core/dist/esm/components/Button/index.
 import { Card, CardBody, CardHeader, CardTitle } from '@patternfly/react-core/dist/esm/components/Card/index.js';
 import { ExclamationTriangleIcon } from '@patternfly/react-icons';
 
+import { EmptyStatePanel } from "cockpit-components-empty-state.jsx";
 import { journal } from "journal";
 import "journal.css";
 import "cockpit-components-logs-panel.scss";
@@ -119,10 +120,19 @@ export class JournalOutput {
 export class LogsPanel extends React.Component {
     constructor() {
         super();
-        this.state = { logs: [] };
+        this.state = { logs: [], loading: false };
     }
 
     componentDidMount() {
+        // Reading the log of macOS takes a while; until it has answered,
+        // there might well be entries.  On Linux, the journal answers right away.
+        cockpit.init().then(() => {
+            if (cockpit.info.os_release?.ID === "macos" && this.state.logs.length === 0) {
+                this.setState({ loading: true });
+                this.loading_timeout = window.setTimeout(() => this.setState({ loading: false }), 30000);
+            }
+        });
+
         this.journalctl = journal.journalctl(this.props.match, { count: this.props.max });
 
         const out = new JournalOutput(this.props.search_options);
@@ -135,11 +145,13 @@ export class LogsPanel extends React.Component {
             // "max + 1" since there is always a date header and we
             // want to show "max" entries below it.
             out.limit(this.props.max + 1);
-            this.setState({ logs: out.logs });
+            window.clearTimeout(this.loading_timeout);
+            this.setState({ logs: out.logs, loading: false });
         });
     }
 
     componentWillUnmount() {
+        window.clearTimeout(this.loading_timeout);
         this.journalctl.stop();
     }
 
@@ -152,7 +164,9 @@ export class LogsPanel extends React.Component {
                     <CardTitle>{this.props.title}</CardTitle>
                 </CardHeader>
                 <CardBody className={(!this.state.logs.length && this.props.emptyMessage.length) ? "empty-message" : "contains-list"}>
-                    { this.state.logs.length ? this.state.logs : this.props.emptyMessage }
+                    { this.state.logs.length
+                        ? this.state.logs
+                        : (this.state.loading ? <EmptyStatePanel loading /> : this.props.emptyMessage) }
                 </CardBody>
             </Card>
         );
