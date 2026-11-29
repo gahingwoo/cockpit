@@ -730,12 +730,13 @@ const formatPackage = pkg => {
     if (pkg.epoch !== "0")
         evr = `${pkg.epoch}:${evr}`;
 
-    return `${pkg.name} ${evr} (${pkg.arch})`;
+    return pkg.arch ? `${pkg.name} ${evr} (${pkg.arch})` : `${pkg.name} ${evr}`;
 };
 
 // actions is a chronological list of { status, pkg } events that happen during applying updates
 // status: see STATUS_STRINGS
-const ApplyUpdates = ({ transactionProps, actions, rebootAfter, setRebootAfter }) => {
+// output is what the package manager printed, line by line, if it tells us that way
+const ApplyUpdates = ({ transactionProps, actions, output, rebootAfter, setRebootAfter }) => {
     const remain = transactionProps.remaining_time
         ? timeformat.distanceToNow(new Date().valueOf() + transactionProps.remaining_time * 1000)
         : null;
@@ -756,7 +757,7 @@ const ApplyUpdates = ({ transactionProps, actions, rebootAfter, setRebootAfter }
         ? <Button variant="secondary" onClick={transactionProps.cancel} size="sm">{_("Cancel")}</Button>
         : null;
 
-    if (actions.length === 0 && percentage === 0) {
+    if (actions.length === 0 && percentage === 0 && output.length === 0) {
         return <EmptyStatePanel title={ _("Initializing...") }
                                 headingLevel="h5"
                                 secondary={cancelButton}
@@ -808,6 +809,7 @@ const ApplyUpdates = ({ transactionProps, actions, rebootAfter, setRebootAfter }
                                         </tr>)) }
                                 </tbody>
                             </table>
+                            {output.length > 0 && <pre className="update-log-output">{output.join("\n")}</pre>}
                         </div>
                     </ExpandableSection>
                 </GridItem>
@@ -1164,6 +1166,7 @@ class OsUpdates extends React.Component {
             haveOsRepo: null,
             applyTransactionProps: {},
             applyActions: [],
+            applyOutput: [],
             history: [],
             unregistered: false,
             privileged: false,
@@ -1210,13 +1213,16 @@ class OsUpdates extends React.Component {
                 on_notify: (notify) => this.setState(prevState =>
                     ({ applyTransactionProps: { ...prevState.applyTransactionProps, ...notify } })
                 ),
+                on_log: line => this.setState(prevState =>
+                    ({ applyOutput: [...prevState.applyOutput, line].slice(-2000) })
+                ),
             });
 
             if (!this._mounted)
                 return;
 
             if (running_update) {
-                this.setState({ state: "applying", applyTransactionProps: {}, applyActions: [] });
+                this.setState({ state: "applying", applyTransactionProps: {}, applyActions: [], applyOutput: [] });
                 this.handleRunningUpdate(running_update.promise);
             } else {
                 // no running updates found, proceed to showing available updates
@@ -1485,7 +1491,7 @@ class OsUpdates extends React.Component {
         if (type === UPDATES.ORIGIN)
             updates = updates.filter(update => update.origin === origin);
 
-        this.setState({ state: "applying", applyTransactionProps: {}, applyActions: [] });
+        this.setState({ state: "applying", applyTransactionProps: {}, applyActions: [], applyOutput: [] });
 
         this.handleRunningUpdate(
             this.packageManager.update_packages(updates, {
@@ -1494,6 +1500,9 @@ class OsUpdates extends React.Component {
                 ),
                 on_notify: (notify) => this.setState(prevState =>
                     ({ applyTransactionProps: { ...prevState.applyTransactionProps, ...notify } })
+                ),
+                on_log: line => this.setState(prevState =>
+                    ({ applyOutput: [...prevState.applyOutput, line].slice(-2000) })
                 ),
             })
         );
@@ -1654,6 +1663,7 @@ class OsUpdates extends React.Component {
             page_status.set_own(null);
             return <ApplyUpdates transactionProps={this.state.applyTransactionProps}
                                  actions={this.state.applyActions}
+                                 output={this.state.applyOutput}
                                  rebootAfter={this.state.rebootAfterSuccess}
                                  setRebootAfter={ (_event, enabled) => this.setState({ rebootAfterSuccess: enabled }) }
             />;

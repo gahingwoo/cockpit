@@ -6,8 +6,52 @@
 import QUnit from "qunit-tests";
 
 import { nevraToPackage } from "_internal/dnf5daemon";
+import { OutputLines, parse_softwareupdate } from "_internal/macos";
 import { packageIdToPackage } from "_internal/packagekit";
 import type { Package } from "_internal/packagemanager-abstract";
+
+QUnit.test("parse_softwareupdate", function (assert) {
+    const text = "Software Update Tool\n\nFinding available software\n" +
+        "Software Update found the following new or updated software:\n" +
+        "* Label: macOS 27.2.1-26B131\n" +
+        "\tTitle: macOS 27.2.1, Version: 27.2.1, Size: 17362949KiB, Recommended: YES, Action: restart,\n" +
+        "* Label: Safari19.2\n" +
+        "\tTitle: Safari, Version: 19.2, Size: 120000KiB, Recommended: NO,\n";
+    assert.deepEqual(parse_softwareupdate(text), [
+        { label: "macOS 27.2.1-26B131", title: "macOS 27.2.1", version: "27.2.1", size_kib: 17362949, recommended: true, restart: true },
+        { label: "Safari19.2", title: "Safari", version: "19.2", size_kib: 120000, recommended: false, restart: false },
+    ]);
+    assert.deepEqual(parse_softwareupdate("No new software available.\n"), []);
+});
+
+QUnit.test("OutputLines", function (assert) {
+    const lines: string[] = [];
+    const percentages: number[] = [];
+    const out = new OutputLines(line => lines.push(line), percentage => percentages.push(percentage));
+    // lines may come in pieces; progress is redrawn with \r
+    out.feed("Downloading macOS 27.2.1\nDownl");
+    out.feed("oading: 1.00%\rDownloading: 5.50%\rDownloading: 12.00%\r");
+    out.feed("Downloading: 47.25%\nDownloading: 100.00%\n");
+    out.feed("Done.");
+    out.end();
+    // only the last of what was redrawn counts
+    assert.deepEqual(lines, ["Downloading macOS 27.2.1", "Downloading: 12.00%",
+        "Downloading: 47.25%", "Downloading: 100.00%", "Done."]);
+    assert.deepEqual(percentages, [12, 47.25, 100]);
+
+    // into the log only every 10%
+    const few: string[] = [];
+    const steps = new OutputLines(line => few.push(line), () => {});
+    steps.feed("Installing: 1%\nInstalling: 4%\nInstalling: 11%\nInstalling: 19%\nInstalling: 20%\n");
+    assert.deepEqual(few, ["Installing: 1%", "Installing: 11%", "Installing: 20%"]);
+
+    // without a percentage callback, everything is a line
+    const plain: string[] = [];
+    const brew = new OutputLines(line => plain.push(line));
+    brew.feed("==> Upgrading jq\n  1.7 -> 1.8\n\n==> Pouring jq--1.8.arm64_sequoia.bottle.tar.gz\n");
+    brew.end();
+    assert.deepEqual(plain, ["==> Upgrading jq", "  1.7 -> 1.8", "==> Pouring jq--1.8.arm64_sequoia.bottle.tar.gz"]);
+});
 
 QUnit.test("nevraToPackage", function (assert) {
     const checks: [string, Package | null][] = [

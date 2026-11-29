@@ -63,7 +63,9 @@ export function parse_softwareupdate(text: string): SoftwareUpdate[] {
     return updates;
 }
 
-function spawn(argv: string[], options: cockpit.SpawnOptions = {}) {
+type TextSpawnOptions = cockpit.SpawnOptions & { binary?: false };
+
+function spawn(argv: string[], options: TextSpawnOptions = {}) {
     return cockpit.spawn(argv, { err: "message", ...options });
 }
 
@@ -82,6 +84,92 @@ async function have_brew(): Promise<boolean> {
 
 function message(exc: unknown): string {
     return (exc as { message?: string }).message || String(exc);
+}
+
+/* Splits command output into lines for a log.  Progress lines like
+ * "Downloading: 45.30%", which softwareupdate redraws with \r, go to
+ * ON_PERCENTAGE when that is given, and into the log only every 10%. */
+export class OutputLines {
+    on_line: (line: string) => void;
+    on_percentage: ((percentage: number) => void) | undefined;
+    buffer = "";
+    logged_tens = -1;
+
+    constructor(on_line: (line: string) => void, on_percentage?: (percentage: number) => void) {
+        this.on_line = on_line;
+        this.on_percentage = on_percentage;
+    }
+
+    take(text: string) {
+        // the last of what was redrawn
+        const line = text.split("\r").filter(part => part.trim())
+                .pop();
+        if (!line)
+            return;
+        const progress = line.match(/(\d+(?:\.\d+)?)%\s*$/);
+        if (progress && this.on_percentage) {
+            const percentage = Math.min(100, Number(progress[1]));
+            this.on_percentage(percentage);
+            if (Math.floor(percentage / 10) === this.logged_tens)
+                return;
+            this.logged_tens = Math.floor(percentage / 10);
+        }
+        this.on_line(line.trimEnd());
+    }
+
+    feed(data: string) {
+        this.buffer += data;
+        const lines = this.buffer.split("\n");
+        this.buffer = lines.pop() || "";
+        lines.forEach(line => this.take(line));
+        // a progress line that is redrawn without ever ending
+        if (this.on_percentage && this.buffer.includes("\r")) {
+            const parts = this.buffer.split("\r");
+            this.buffer = parts.pop() || "";
+            this.take(parts.join("\r"));
+        }
+    }
+
+    end() {
+        this.take(this.buffer);
+        this.buffer = "";
+    }
+}
+
+/* The output of the commands that install updates, for the update log; the
+ * last lines also go into the error when a command fails */
+class OutputLog {
+    on_log: ((line: string) => void) | undefined;
+    tail: string[] = [];
+
+    constructor(on_log?: (line: string) => void) {
+        this.on_log = on_log;
+    }
+
+    line(text: string) {
+        this.tail = [...this.tail, text].slice(-20);
+        this.on_log?.(text);
+    }
+
+    async run(argv: string[], options: TextSpawnOptions, on_percentage?: (percentage: number) => void) {
+        const lines = new OutputLines(line => this.line(line), on_percentage);
+        try {
+            await cockpit.spawn(argv, { ...options, err: "out" })
+                    .stream(data => { lines.feed(data) });
+            lines.end();
+        } catch (exc) {
+            lines.end();
+            const problem = (exc as cockpit.BasicError).problem;
+            if (problem === "access-denied" || problem === "authentication-failed")
+                this.line(_("Installing macOS updates needs administrative access."));
+            else if (problem)
+                this.line(message(exc));
+            else
+                this.line(cockpit.format(_("$0 failed with exit code $1"), argv[0],
+                                         (exc as cockpit.ProcessError).exit_status));
+            throw new UpdateError(this.tail);
+        }
+    }
 }
 
 export class MacOSManager implements PackageManager {
@@ -176,29 +264,56 @@ export class MacOSManager implements PackageManager {
     }
 
     async update_packages(updates: Update[] | UpdateDetail[], handlers: UpdateProgressHandlers): Promise<TransactionExitStatus> {
-        const by_kind = (prefix: string) => updates.filter(u => u.id.startsWith(prefix)).map(u => u.id.slice(prefix.length));
-        const steps: [string[], cockpit.SpawnOptions][] = [];
-        const formulae = by_kind("brew-formula:");
-        const casks = by_kind("brew-cask:");
+        const by_kind = (prefix: string) => updates.filter(u => u.id.startsWith(prefix));
+        const brew_updates = [...by_kind("brew-formula:"), ...by_kind("brew-cask:")];
         const labels = by_kind("macos:");
-        if (formulae.length)
-            steps.push([["brew", "upgrade", "--formula", ...formulae], { environ: BREW_ENV }]);
-        if (casks.length)
-            steps.push([["brew", "upgrade", "--cask", ...casks], { environ: BREW_ENV }]);
-        if (labels.length) // this needs a restart afterwards, which the page offers
-            steps.push([["softwareupdate", "--install", ...labels, "--agree-to-license"], { superuser: "require" }]);
 
-        for (const [i, [argv, options]] of steps.entries()) {
-            handlers.on_notify({ percentage: Math.round(100 * i / steps.length) });
-            try {
-                await spawn(argv, options);
-            } catch (exc) {
-                throw new UpdateError([message(exc)]);
-            }
+        // One Homebrew package at a time: that is what the progress counts,
+        // and stopping between two of them leaves nothing half done.  The
+        // macOS update weighs as much as all of them together.
+        const macos_units = labels.length ? Math.max(1, brew_updates.length) : 0;
+        const total = brew_updates.length + macos_units;
+        const notify_progress = (done: number) => handlers.on_notify({ percentage: Math.floor(100 * done / total) });
+
+        // the page starts listening once this returns its promise
+        await Promise.resolve();
+
+        const log = new OutputLog(handlers.on_log);
+        let stop = false;
+        const cancel = () => {
+            stop = true;
+            log.line(_("Stopping after the current package"));
+            handlers.on_notify({ cancel: null });
+        };
+
+        for (const [i, u] of brew_updates.entries()) {
+            if (stop)
+                return TransactionExitStatus.CANCELLED;
+            const [kind, name] = u.id.slice("brew-".length).split(":");
+            handlers.on_package(UpdateProgressType.UPDATING, { name, epoch: "0", version: u.version, release: "", arch: "" });
+            handlers.on_notify({ cancel });
+            notify_progress(i);
+            log.line(`$ brew upgrade --${kind} ${name}`);
+            await log.run(["brew", "upgrade", "--" + kind, name], { environ: [...BREW_ENV, "HOMEBREW_NO_COLOR=1"] });
         }
-        for (const u of updates)
-            handlers.on_package(UpdateProgressType.UPDATING, { name: u.name, epoch: "", version: u.version, release: "", arch: "" });
-        handlers.on_notify({ percentage: 100 });
+
+        if (labels.length) {
+            if (stop)
+                return TransactionExitStatus.CANCELLED;
+            // softwareupdate can't be stopped safely once it installs
+            handlers.on_notify({ cancel: null });
+            for (const u of labels)
+                handlers.on_package(UpdateProgressType.UPDATING, { name: u.name, epoch: "0", version: u.version, release: "", arch: "" });
+            const argv = ["softwareupdate", "--install", ...labels.map(u => u.id.slice("macos:".length)), "--agree-to-license"];
+            log.line("$ " + argv.join(" "));
+            await log.run(argv, { superuser: "require" }, percentage => {
+                handlers.on_notify({
+                    percentage: Math.floor(100 * (brew_updates.length + macos_units * percentage / 100) / total)
+                });
+            });
+        }
+
+        notify_progress(total);
         return TransactionExitStatus.SUCCESS;
     }
 

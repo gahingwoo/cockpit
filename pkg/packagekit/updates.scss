@@ -177,6 +177,12 @@ div.changelog {
   }
 }
 
+.update-log-output {
+  text-align: start;
+  white-space: pre-wrap;
+  font-size: var(--pf-t--global--font--size--sm);
+}
+
 .update-log-content {
   margin-block: 0;
   margin-inline: 10ex;

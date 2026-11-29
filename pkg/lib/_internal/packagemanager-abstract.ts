@@ -125,6 +125,9 @@ export interface UpdateNotify {
 export interface UpdateProgressHandlers {
   on_package: (status: UpdateProgressType, pkg: Package) => void;
   on_notify: (props: UpdateNotify) => void;
+  // what the package manager says while it updates, line by line, for
+  // package managers which only say so in their output
+  on_log?: (line: string) => void;
 }
 
 export interface RunningUpdate {
