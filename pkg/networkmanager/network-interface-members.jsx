@@ -36,7 +36,8 @@ export const NetworkInterfaceMembers = ({
     interfaces,
     iface,
     usage_monitor,
-    privileged
+    privileged,
+    canChangeMembers = true,
 }) => {
     const model = useContext(ModelContext);
     const [isOpen, setIsOpen] = useState(false);
@@ -85,7 +86,7 @@ export const NetworkInterfaceMembers = ({
                         title: (
                             <div className="btn-group">
                                 {onoff}
-                                {privileged && <Button icon={<MinusIcon />} variant="secondary"
+                                {privileged && canChangeMembers && <Button icon={<MinusIcon />} variant="secondary"
                                     size="sm"
                                     onClick={syn_click(model, () => {
                                         with_checkpoint(
@@ -187,7 +188,7 @@ export const NetworkInterfaceMembers = ({
 
     return (
         <Card isPlain id="network-interface-members" className="network-interface-members">
-            <CardHeader actions={{ actions: add_btn }}>
+            <CardHeader actions={{ actions: canChangeMembers ? add_btn : null }}>
                 <CardTitle component="h2">{_("Interface members")}</CardTitle>
             </CardHeader>
             <ListingTable aria-label={_("Interface members")}

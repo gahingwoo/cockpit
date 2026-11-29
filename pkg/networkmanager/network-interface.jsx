@@ -40,6 +40,7 @@ import { useDialogs } from "dialogs.jsx";
 import { ModelContext } from './model-context.jsx';
 import { NetworkInterfaceMembers } from "./network-interface-members.jsx";
 import { NetworkAction } from './dialogs-common.jsx';
+import { on_macos } from './nm-macos.js';
 import { NetworkPlots } from "./plots";
 import * as utils from "./utils.js";
 
@@ -419,7 +420,7 @@ export const NetworkInterfacePage = ({
             mac = iface.MainConnection.Settings.ethernet.assigned_mac_address;
         }
 
-        const can_edit_mac = (privileged && iface && iface.MainConnection &&
+        const can_edit_mac = (privileged && !on_macos() && iface && iface.MainConnection &&
                               (connection_settings(iface.MainConnection).type === "802-3-ethernet" ||
                                connection_settings(iface.MainConnection).type === "bond"));
 
@@ -691,7 +692,8 @@ export const NetworkInterfacePage = ({
             const rows = [];
             const options = settings.bridge;
 
-            if (!options)
+            // macOS has no options for a bridge that we could show or set
+            if (!options || on_macos())
                 return null;
 
             function addRow(fmt, args) {
@@ -1166,7 +1168,8 @@ export const NetworkInterfacePage = ({
                                      interfaces={interfaces}
                                      iface={iface}
                                      usage_monitor={usage_monitor}
-                                     privileged={privileged} />
+                                     privileged={privileged}
+                                     canChangeMembers={!on_macos()} />
         );
     }
 
@@ -1249,7 +1252,7 @@ export const NetworkInterfacePage = ({
                         <CardHeader actions={{
                             actions: (
                                 <>
-                                    {isDeletable && isManaged &&
+                                    {isDeletable && isManaged && !on_macos() &&
                                     <Button variant="danger"
                                                  onClick={syn_click(model, deleteConnections)}
                                                  id="network-interface-delete">

@@ -529,6 +529,13 @@ class NMClient {
     }
 }
 
+/** Whether this is macOS, where network services can be changed, but
+ *  interfaces like bonds, bridges or VPNs can't be created, deleted or
+ *  configured here.  Valid once the model has loaded. */
+export function on_macos() {
+    return cockpit.info?.os_release?.ID === "macos";
+}
+
 /** The NetworkManager client, or on macOS one that works like it.
  *  OPTIONS are passed to cockpit.dbus().
  * @param {cockpit.JsonObject} [options]

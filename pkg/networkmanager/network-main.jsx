@@ -18,6 +18,7 @@ import { ConnectedIcon } from "@patternfly/react-icons";
 import { FirewallSwitch } from "./firewall-switch.jsx";
 import { ListingTable } from "cockpit-components-table.jsx";
 import { NetworkAction } from "./dialogs-common.jsx";
+import { on_macos } from "./nm-macos.js";
 import { LogsPanel } from "cockpit-components-logs-panel.jsx";
 import { NetworkPlots } from "./plots";
 
@@ -146,7 +147,7 @@ export const NetworkPage = ({ privileged, operationInProgress, usage_monitor, pl
     const url = "/system/logs/#/?prio=debug&_SYSTEMD_UNIT=NetworkManager.service,firewalld.service";
     /* End of properties for the LogsPanel component */
 
-    const actions = privileged && (
+    const actions = privileged && !on_macos() && (
         <>
             <NetworkAction buttonText={_("Add VPN")} type='wg' />
             <NetworkAction buttonText={_("Add bond")} type='bond' />
