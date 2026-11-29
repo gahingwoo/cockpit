@@ -143,6 +143,8 @@ def scan() -> Dict[str, Dict[str, Dict[str, Any]]]:
                     'Filesystem': filesystem(volume.get('MountPoint'), volume.get('Size', 0)),
                     'APFS.Volume': {'Container': container, 'Name': volume.get('VolumeName', ''),
                                     'OSInternal': bool(volume.get('OSInternal')),
+                                    # the sealed snapshot of the system volume, like disk3s1s1
+                                    'Snapshot': re.fullmatch(r'disk\d+s\d+s\d+', vol) is not None,
                                     'CapacityInUse': volume.get('CapacityInUse', 0)},
                 }
             continue
@@ -239,7 +241,7 @@ SIGNATURES: Dict[str, Dict[str, str]] = {
         'Table': 'o', 'IsContainer': 'b', 'IsContained': 'b',
     },
     'Filesystem': {'MountPoints': 'aay', 'Size': 't'},
-    'APFS.Volume': {'Container': 'o', 'Name': 's', 'OSInternal': 'b', 'CapacityInUse': 't'},
+    'APFS.Volume': {'Container': 'o', 'Name': 's', 'OSInternal': 'b', 'Snapshot': 'b', 'CapacityInUse': 't'},
 }
 
 

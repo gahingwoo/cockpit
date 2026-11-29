@@ -51,6 +51,8 @@ const _ = cockpit.gettext;
  * that's on it.
  */
 
+const is_apfs_volume = block => !!(block && client.apfs_volumes?.[block.path]);
+
 const MountPointUsageBar = ({ mount_point, block, short }) => {
     useEvent(client.fsys_sizes, "changed");
     const narrow = useIsNarrow();
@@ -92,7 +94,9 @@ export function make_filesystem_card(next, backing_block, content_block, fstab_c
         title: content_block ? cockpit.format(_("$0 filesystem"), content_block.IdType) : _("Filesystem"),
         location: mp_text,
         next,
-        page_size: <MountPointUsageBar mount_point={mount_point} block={backing_block} short />,
+        // the volumes of an APFS container share its space: what statfs says about one
+        // of them is about the container, which the card of the volume shows
+        page_size: is_apfs_volume(content_block) ? null : <MountPointUsageBar mount_point={mount_point} block={backing_block} short />,
         has_warning: !!mismount_warning,
         component: FilesystemCard,
         props: { backing_block, content_block, fstab_config, mismount_warning },
@@ -152,7 +156,7 @@ export const FilesystemCard = ({
                         <MountPoint fstab_config={fstab_config}
                                     backing_block={backing_block} content_block={content_block} />
                     </StorageDescription>
-                    { mounted &&
+                    { mounted && !is_apfs_volume(content_block) &&
                     <StorageDescription title={_("Usage")}>
                         <MountPointUsageBar mount_point={mount_point} block={backing_block} />
                     </StorageDescription>

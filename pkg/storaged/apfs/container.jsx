@@ -30,9 +30,11 @@ function container_volumes(block) {
 }
 
 export function make_apfs_container_card(next, block) {
+    const used = container_volumes(block).reduce((sum, volume) => sum + volume.CapacityInUse, 0);
     return new_card({
         title: _("APFS container"),
         next,
+        page_size: <StorageUsageBar stats={[used, block.Size]} short />,
         component: APFSContainerCard,
         props: { block },
     });
@@ -71,7 +73,9 @@ export function make_apfs_volume_pages(parent, block, make_block_page) {
             type_extra: volume.OSInternal ? _("system") : null,
             location: mount_point,
             page_location: ["apfs", decode_filename(volume_block.Device).replace(/^\/dev\//, "")],
-            page_name: volume.Name || decode_filename(volume_block.Device),
+            page_name: volume.Snapshot
+                ? cockpit.format(_("$0 snapshot"), volume.Name)
+                : (volume.Name || decode_filename(volume_block.Device)),
             page_size: <StorageUsageBar stats={[volume.CapacityInUse, block.Size]} short />,
             component: APFSVolumeCard,
             props: { volume, volume_block },
@@ -86,6 +90,8 @@ const APFSVolumeCard = ({ card, volume, volume_block }) => {
             <CardBody>
                 <DescriptionList className="pf-m-horizontal-on-sm">
                     <StorageDescription title={_("Name")} value={volume.Name || "-"} />
+                    {volume.Snapshot &&
+                        <StorageDescription title={_("Kind")} value={_("Sealed system snapshot, from which macOS starts")} />}
                     <StorageDescription title={_("Device")} value={decode_filename(volume_block.Device)} />
                     <StorageDescription title={_("Used")}
                                         value={cockpit.format_bytes(volume.CapacityInUse)} />

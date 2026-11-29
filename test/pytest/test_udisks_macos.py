@@ -73,6 +73,7 @@ def test_scan(fake_diskutil: None) -> None:
     assert data['APFS.Volume']['Container'] == u.block_path('disk0s2')
     assert data['Block']['Size'] == 400_000_000_000  # what it uses, not the size of the container
     assert data['Block']['HintIgnore']
+    assert not data['APFS.Volume']['Snapshot']
     assert data['Filesystem']['MountPoints'] == [b'/System/Volumes/Data\0']
     (kind, entry), = data['Block']['Configuration']
     assert kind == 'fstab'
