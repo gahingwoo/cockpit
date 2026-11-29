@@ -90,7 +90,8 @@ const getServicesRow = ({ Id, shortId, AutomaticStartup, UnitFileState, LoadStat
                                 <ThumbtackIcon className='service-thumbtack-icon-color' />
                             </Tooltip>}
                     </Flex>
-                    {props.Description !== shortId && <div className='service-unit-description'>{props.Description}</div>}
+                    {props.Description !== shortId && props.Description !== displayName &&
+                        <div className='service-unit-description'>{props.Description}</div>}
                 </div>
             )
         },

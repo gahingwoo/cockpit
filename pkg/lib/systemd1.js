@@ -118,8 +118,9 @@ class MacSystemdClient {
                     kind,
                     Id: id,
                     Names: [id],
-                    // launchd jobs have no description; systemd uses the name then
-                    Description: id,
+                    // launchd jobs have no description: the label is what people know a job
+                    // by; timers, sockets and paths are named after what they are
+                    Description: kind === "service" ? job.label : id,
                     LoadState: "loaded",
                     ActiveState: state[0],
                     SubState: state[1],
